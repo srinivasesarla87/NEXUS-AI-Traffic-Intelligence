@@ -1,4 +1,9 @@
+
 fastapi
 uvicorn[standard]
 httpx
 python-dotenv
+numpy
+opencv-python-headless
+ultralytics
+python-multipart
