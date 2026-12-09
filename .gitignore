@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env - Copy.example
 
 __pycache__/
 *.pyc
@@ -8,22 +9,25 @@ venv/
 .venv/
 
 node_modules/
+_backups/
 
+# Un-ignore required project model assets (tracked via Git LFS in .gitattributes)
 *.pt
 *.pth
 *.onnx
 *.h5
 *.keras
+!models/vehicle_detection_best.pt
+!models/metr_la_lstm.keras
 
 .DS_Store
 Thumbs.db
-# Large demonstration videos
+
+# Large demonstration and runtime-generated videos
 results/*.avi
 results/*.mp4
-
-# Large annotated videos
 backend/annotated_videos/
-
-# Large dataset
-datasets/METR-LA.csv
 results/vehicle_tracking/
+
+# Large external dataset
+datasets/METR-LA.csv
