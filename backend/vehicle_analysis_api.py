@@ -6,6 +6,7 @@ Uses a separate SQLite table and does not modify TomTom endpoints.
 
 from datetime import datetime, timezone
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from ultralytics import YOLO
 
-from nexus_ai_pipeline import MODEL_PATH, analyze_video_file
+from nexus_ai_pipeline import analyze_video_file, parse_positive_int_env, resolve_active_model_path
 
 
 router = APIRouter(
@@ -36,14 +37,32 @@ _model_lock = threading.Lock()
 _yolo_model: YOLO | None = None
 
 
+def configure_torch_threads() -> None:
+    """Limit PyTorch CPU threads on constrained single-vCPU environments."""
+    raw_threads = os.getenv("TORCH_NUM_THREADS", "").strip()
+    is_render = os.getenv("RENDER", "").strip().lower() == "true"
+    if not raw_threads and not is_render:
+        return
+    num_threads = parse_positive_int_env("TORCH_NUM_THREADS", 1, minimum=1)
+    import torch
+
+    torch.set_num_threads(num_threads)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:
+        pass
+
+
 def get_yolo_model() -> YOLO:
-    """Lazily load and cache the trained YOLO model without altering weights."""
+    """Lazily load and cache the active trained YOLO model without altering weights."""
     global _yolo_model
     with _model_lock:
         if _yolo_model is None:
-            if not MODEL_PATH.exists():
-                raise FileNotFoundError(f"Trained YOLO model not found: {MODEL_PATH}")
-            _yolo_model = YOLO(str(MODEL_PATH))
+            active_path, _ = resolve_active_model_path()
+            if not active_path.exists():
+                raise FileNotFoundError(f"Trained YOLO model not found: {active_path}")
+            configure_torch_threads()
+            _yolo_model = YOLO(str(active_path))
         return _yolo_model
 
 
@@ -64,12 +83,26 @@ class TimelinePoint(BaseModel):
 class VehicleAnalysis(BaseModel):
     source: str = "processed_video"
     video_name: str = "unknown"
+    model_version: str | None = None
+    model_filename: str | None = None
     frames_processed: int = Field(ge=0)
     total_video_frames: int | None = Field(default=None, ge=0)
     frame_stride: int | None = Field(default=None, ge=1)
     confidence_threshold: float | None = Field(default=None, ge=0, le=1)
+    iou_threshold: float | None = Field(default=None, ge=0, le=1)
+    agnostic_nms: bool | None = None
+    counting_line_y_ratio: float | None = Field(default=None, ge=0, le=1)
+    current_visible_vehicles: int | None = Field(default=None, ge=0)
+    average_visible_vehicles: float | None = Field(default=None, ge=0)
+    peak_visible_vehicles: int | None = Field(default=None, ge=0)
     total_detections: int | None = Field(default=None, ge=0)
+    confirmed_active_tracks: int | None = Field(default=None, ge=0)
     unique_vehicles: int | None = Field(default=None, ge=0)
+    unique_confirmed_vehicles: int | None = Field(default=None, ge=0)
+    unique_vehicles_passed: int | None = Field(default=None, ge=0)
+    direction_counts: dict[str, int] | None = None
+    duplicate_boxes_suppressed: int | None = Field(default=None, ge=0)
+    unconfirmed_filtered: int | None = Field(default=None, ge=0)
     unique_class_counts: dict[str, int] | None = None
     class_counts: dict[str, int] | None = None
     frame_timeline: list[TimelinePoint] | None = None
@@ -192,6 +225,7 @@ async def upload_and_analyze_video(file: UploadFile = File(...)):
     temp_annotated = ANNOTATED_DIR / f"pending_{uuid.uuid4().hex}.webm"
 
     try:
+        max_sampled_frames = parse_positive_int_env("YOLO_MAX_SAMPLED_FRAMES", 48, minimum=1)
         model = await run_in_threadpool(get_yolo_model)
         payload = await run_in_threadpool(
             analyze_video_file,
@@ -199,7 +233,7 @@ async def upload_and_analyze_video(file: UploadFile = File(...)):
             original_name,
             model,
             "uploaded_video",
-            40,
+            max_sampled_frames,
             temp_annotated,
         )
         analysis_id, timestamp = persist_vehicle_analysis(payload)

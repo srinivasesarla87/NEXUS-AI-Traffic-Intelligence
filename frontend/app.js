@@ -1,8 +1,15 @@
-/* NEXUS AI Traffic Intelligence Dashboard */
+/* TRAFFIQ-AI — Enterprise Dashboard Frontend */
 (() => {
   "use strict";
 
-  const API_BASE = "http://127.0.0.1:8000";
+  const STORAGE_KEY = "traffiqAiDashboardState_v2";
+  const AUTH_KEY = "traffiqAiAuthSession_v1";
+  const API_OVERRIDE_KEY = "traffiqAiApiOverride";
+
+  const AP_BOUNDS = [[12.55, 76.75], [19.15, 84.85]];
+  const AP_CENTER = [16.5, 80.6];
+  const REQUEST_TIMEOUT_MS = 20000;
+
   const ENDPOINTS = {
     health: "/health",
     openapi: "/openapi.json",
@@ -10,93 +17,131 @@
     history: "/api/traffic/history",
     forecast: "/api/traffic/forecast",
     latestVideo: "/api/vehicle-analysis/latest",
-    videoUpload: "/api/vehicle-analysis/upload"
+    videoUpload: "/api/vehicle-analysis/upload",
+    camerasNearby: "/api/cameras/nearby"
   };
 
-  const REQUEST_TIMEOUT_MS = 15000;
-  const VALID_TABS = ["location", "traffic", "video", "overview"];
-  const AP_BOUNDS = [[12.55, 76.75], [19.15, 84.85]];
-  const AP_CENTER = [16.5, 80.6];
-  const STORAGE_KEY = "nexusAiTrafficDashboardState_v1";
+  const VALID_VIEWS = [
+    "overview",
+    "live-traffic",
+    "traffic-analytics",
+    "traffic-forecast",
+    "vehicle-detection",
+    "road-insights",
+    "signal-optimizer",
+    "traffic-alerts",
+    "monitoring-locations",
+    "settings",
+    "profile"
+  ];
+
+  const CLASS_COLORS = {
+    car: "#168BFF",
+    motorcycle: "#00D9FF",
+    bus: "#42E8FF",
+    truck: "#19D6A3",
+    bicycle: "#FFB547"
+  };
 
   const $ = (id) => document.getElementById(id);
 
-  function loadPersistedState() {
+  function resolveApiBase() {
+    const override = (localStorage.getItem(API_OVERRIDE_KEY) || "").trim();
+    if (override) return override.replace(/\/+$/, "");
+    const configured = typeof window.NEXUS_API_BASE === "string" ? window.NEXUS_API_BASE.trim() : "";
+    if (configured) return configured.replace(/\/+$/, "");
+    const host = window.location.hostname;
+    if (host === "127.0.0.1" || host === "localhost" || window.location.protocol === "file:") {
+      return "http://127.0.0.1:8000";
+    }
+    return "https://traffiq-ai-backend.onrender.com";
+  }
+
+  let API_BASE = resolveApiBase();
+  const apiUrl = (path) => `${API_BASE}${path}`;
+
+  function loadJsonStorage(key, fallback = {}) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return {};
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : {};
+      return parsed && typeof parsed === "object" ? parsed : fallback;
     } catch {
-      return {};
+      return fallback;
     }
   }
 
-  const saved = loadPersistedState();
+  const saved = loadJsonStorage(STORAGE_KEY, {});
+  const savedAuth = loadJsonStorage(AUTH_KEY, {
+    signedIn: true,
+    name: "Lavanya Bonagiri",
+    email: "operator@traffiq-ai.local"
+  });
 
   const state = {
+    activeView: VALID_VIEWS.includes(saved.activeView) ? saved.activeView : "overview",
     location: isValidLocation(saved.location) ? saved.location : null,
-    activeTab: VALID_TABS.includes(saved.activeTab) ? saved.activeTab : "location",
-    traffic: saved.traffic && typeof saved.traffic === "object" ? saved.traffic : null,
+    traffic: saved.traffic || null,
     history: Array.isArray(saved.history) ? saved.history : [],
-    forecast: saved.forecast && typeof saved.forecast === "object" ? saved.forecast : null,
-    video: saved.video && typeof saved.video === "object" ? saved.video : null,
-    videoCreatedAt: typeof saved.videoCreatedAt === "string" ? saved.videoCreatedAt : null,
+    forecast: saved.forecast || null,
+    video: saved.video || null,
+    videoCreatedAt: saved.videoCreatedAt || null,
     videoAnalysisId: saved.videoAnalysisId ?? null,
+    cameras: Array.isArray(saved.cameras) ? saved.cameras : [],
+    lastCameraSearch: saved.lastCameraSearch && typeof saved.lastCameraSearch === "object" ? saved.lastCameraSearch : null,
+    activityMode: "timeline",
+    tileMode: saved.tileMode === "osm" ? "osm" : "dark",
     videoFile: null,
     videoPreviewUrl: null,
+    showingOriginalPreview: false,
+    auth: savedAuth,
+    isRegisterMode: false,
     backend: {
       healthy: false,
       tomtomConfigured: false,
-      uploadRoute: null,
-      checkedOpenApi: false
+      uploadRoute: null
     }
   };
 
   function persistState() {
     try {
-      const snapshot = {
-        location: state.location,
-        activeTab: state.activeTab,
-        traffic: state.traffic,
-        history: state.history,
-        forecast: state.forecast,
-        video: state.video,
-        videoCreatedAt: state.videoCreatedAt,
-        videoAnalysisId: state.videoAnalysisId
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          activeView: state.activeView,
+          location: state.location,
+          traffic: state.traffic,
+          history: state.history,
+          forecast: state.forecast,
+          video: state.video,
+          videoCreatedAt: state.videoCreatedAt,
+          videoAnalysisId: state.videoAnalysisId,
+          cameras: state.cameras,
+          lastCameraSearch: state.lastCameraSearch,
+          tileMode: state.tileMode
+        })
+      );
     } catch {
-      // Ignore storage quota or private-mode failures.
+      // Ignore storage quota restrictions.
     }
   }
 
-  let map = null;
-  let marker = null;
-  let overviewMap = null;
-  let overviewMarker = null;
+  function persistAuth() {
+    try {
+      localStorage.setItem(AUTH_KEY, JSON.stringify(state.auth));
+    } catch {
+      // Ignore storage quota restrictions.
+    }
+  }
 
-  let speedChart = null;
-  let historyChart = null;
-  let vehicleChart = null;
-  let vehicleTimelineChart = null;
-  let showingOriginalPreview = false;
-
-  let trafficRequestSeq = 0;
-  let inFlightTrafficPromise = null;
-  let inFlightTrafficKey = null;
-  let inFlightTrafficController = null;
-  let isSearching = false;
-  let isGeolocating = false;
-
-  function setText(id, value) {
+  function setText(id, val) {
     const el = $(id);
-    if (el) el.textContent = value ?? "—";
+    if (el) el.textContent = val ?? "—";
   }
 
   function fmt(value, digits = 1) {
-    const num = Number(value);
-    return Number.isFinite(num) ? num.toFixed(digits) : "—";
+    const n = Number(value);
+    return Number.isFinite(n) ? n.toFixed(digits) : "—";
   }
 
   function escapeHtml(value) {
@@ -107,10 +152,6 @@
       '"': "&quot;",
       "'": "&#39;"
     }[ch]));
-  }
-
-  function apiUrl(path) {
-    return `${API_BASE}${path}`;
   }
 
   function insideAP(lat, lon) {
@@ -125,24 +166,14 @@
   }
 
   function isValidLocation(loc) {
-    return (
-      loc &&
-      typeof loc === "object" &&
-      insideAP(Number(loc.lat), Number(loc.lon))
-    );
+    return Boolean(loc && typeof loc === "object" && insideAP(Number(loc.lat), Number(loc.lon)));
   }
 
-  function locationKey(loc) {
-    if (!loc) return "";
-    return `${Number(loc.lat).toFixed(4)},${Number(loc.lon).toFixed(4)}`;
-  }
-
-  function isSameLocation(a, bLat, bLon) {
-    if (!a) return false;
-    return (
-      Math.abs(Number(a.lat) - Number(bLat)) < 0.00005 &&
-      Math.abs(Number(a.lon) - Number(bLon)) < 0.00005
-    );
+  function formatTime(iso) {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
   function showBanner(id, message, tone = "info") {
@@ -153,109 +184,54 @@
       el.className = "banner hidden";
       return;
     }
-    const isSmall = id === "historyStatusBanner";
     el.textContent = message;
-    el.className = `banner ${tone}${isSmall ? " small-banner" : ""}`;
+    el.className = tone === "info" ? "banner" : `banner ${tone}`;
   }
 
-  function formatTimestamp(isoString) {
-    if (!isoString) return "—";
-    const d = new Date(isoString);
-    if (Number.isNaN(d.getTime())) return String(isoString);
-    return d.toLocaleString([], {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit"
-    });
-  }
-
-  function formatChartTime(isoString) {
-    if (!isoString) return "";
-    const d = new Date(isoString);
-    if (Number.isNaN(d.getTime())) return String(isoString);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-
-  async function fetchJsonWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+  async function fetchJson(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
     const controller = new AbortController();
-    const externalSignal = options.signal;
-    let timedOut = false;
-
-    const onExternalAbort = () => controller.abort();
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        controller.abort();
-      } else {
-        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-      }
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetch(url, { ...options, signal: controller.signal });
-      let data = null;
-      const contentType = response.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        data = await response.json();
-      } else {
-        const text = await response.text();
-        try {
-          data = JSON.parse(text);
-        } catch {
-          data = { detail: text || `HTTP ${response.status}` };
-        }
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { detail: text || `HTTP ${res.status}` };
       }
-
-      if (!response.ok) {
-        const detail = (data && (data.detail || data.message)) || `HTTP ${response.status}`;
-        const err = new Error(detail);
-        err.status = response.status;
-        throw err;
+      if (!res.ok) {
+        throw new Error(data.detail || data.message || `HTTP ${res.status}`);
       }
       return data;
     } catch (err) {
       if (err.name === "AbortError") {
-        if (timedOut) {
-          throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
-        }
-        const abortErr = new Error("Request cancelled");
-        abortErr.isAborted = true;
-        throw abortErr;
+        throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
       }
       throw err;
     } finally {
       clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener("abort", onExternalAbort);
-      }
     }
   }
 
-  function switchTab(name) {
-    const target = VALID_TABS.includes(name) ? name : "location";
-    if (state.activeTab !== target) {
-      state.activeTab = target;
-      persistState();
-    }
+  /* ---------- Navigation & Shell ---------- */
 
-    document.querySelectorAll(".tab").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === target);
+  function switchView(viewName) {
+    const target = VALID_VIEWS.includes(viewName) ? viewName : "overview";
+    state.activeView = target;
+    persistState();
+
+    document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === target);
     });
-    document.querySelectorAll(".page").forEach((page) => {
-      page.classList.toggle("active", page.id === `page-${target}`);
-    });
-    document.querySelectorAll(".guide-step").forEach((step) => {
-      step.classList.toggle("active", step.dataset.guide === target);
+    document.querySelectorAll(".view-page").forEach((page) => {
+      page.classList.toggle("active", page.id === `view-${target}`);
     });
 
-    if (target === "location" && map) {
-      setTimeout(() => map.invalidateSize(), 100);
+    $("appShell")?.classList.remove("mobile-nav-open");
+
+    if (target === "live-traffic" && map) {
+      setTimeout(() => map.invalidateSize(), 120);
     }
     if (target === "overview") {
       renderOverview();
@@ -265,90 +241,621 @@
           if (state.location) {
             overviewMap.setView([state.location.lat, state.location.lon], 13, { animate: false });
           }
-        }, 100);
+        }, 120);
       }
     }
   }
 
-  function bindNavigation() {
-    document.querySelectorAll(".tab").forEach((btn) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-    });
-    document.querySelectorAll("[data-goto]").forEach((btn) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.goto));
-    });
-  }
+  /* ---------- Charts Registry ---------- */
+  const charts = {
+    kpiVehicles: null,
+    kpiSpeed: null,
+    kpiLocations: null,
+    donut: null,
+    activity: null,
+    efficiency: null,
+    speed: null,
+    history: null,
+    forecast: null,
+    vehicleTimeline: null,
+    vehicleClass: null
+  };
 
-  async function checkBackend() {
-    const dot = $("backendStatusDot");
-    try {
-      const health = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 7000);
-      state.backend.healthy = health?.status === "ok";
-      state.backend.tomtomConfigured = Boolean(health?.tomtom_key_configured);
+  function makeSparkline(key, canvasId, values, borderColor, fillTop, fillBottom) {
+    const canvas = $(canvasId);
+    if (!canvas || !window.Chart) return;
+    const pts = values.length ? values : [0, 0, 0, 0];
+    const labels = pts.map((_, idx) => String(idx + 1));
 
-      if (state.backend.healthy && state.backend.tomtomConfigured) {
-        setText("connectionStatus", "Backend connected • TomTom ready");
-        if (dot) dot.className = "live-dot";
-      } else if (state.backend.healthy) {
-        setText("connectionStatus", "Backend connected • TomTom key missing");
-        if (dot) dot.className = "live-dot warn";
-      } else {
-        setText("connectionStatus", "Backend status unknown");
-        if (dot) dot.className = "live-dot warn";
-      }
-    } catch {
-      state.backend.healthy = false;
-      setText("connectionStatus", "Backend not reachable (127.0.0.1:8000)");
-      if (dot) dot.className = "live-dot error";
-    }
+    const ctx = canvas.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 0, 54);
+    gradient.addColorStop(0, fillTop);
+    gradient.addColorStop(1, fillBottom);
 
-    await inspectBackendCapabilities();
-  }
-
-  async function inspectBackendCapabilities() {
-    if (state.backend.checkedOpenApi) return;
-    state.backend.checkedOpenApi = true;
-
-    try {
-      const schema = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.openapi), { cache: "no-store" }, 7000);
-      const paths = schema && schema.paths ? Object.keys(schema.paths) : [];
-      const uploadCandidate = paths.find(
-        (p) =>
-          (p === ENDPOINTS.videoUpload || (p.includes("upload") && (p.includes("vehicle") || p.includes("video")))) &&
-          schema.paths[p]?.post
-      );
-      state.backend.uploadRoute = uploadCandidate || null;
-    } catch {
-      state.backend.uploadRoute = null;
-    }
-
-    updateVideoIntegrationBanner();
-    renderOverview();
-  }
-
-  function updateVideoIntegrationBanner() {
-    if (state.backend.uploadRoute) {
-      showBanner(
-        "videoIntegrationNotice",
-        `YOLO video upload endpoint active (${state.backend.uploadRoute}). Select a road video and click Upload & Analyze Video to run your trained YOLO model on that clip.`,
-        "info"
-      );
-      setText("reportUploadStatus", `Available (${state.backend.uploadRoute})`);
-    } else {
-      showBanner(
-        "videoIntegrationNotice",
-        "Video upload endpoint (/api/vehicle-analysis/upload) is currently unreachable. Check that the FastAPI backend is running.",
-        "warn"
-      );
-      setText("reportUploadStatus", "Unavailable (backend unreachable)");
-    }
-  }
-
-  function initMaps() {
-    if (!window.L) {
-      showBanner("locationMessage", "Leaflet map library failed to load. Check internet connection.", "error");
+    if (charts[key]) {
+      charts[key].data.labels = labels;
+      charts[key].data.datasets[0].data = pts;
+      charts[key].data.datasets[0].borderColor = borderColor;
+      charts[key].data.datasets[0].backgroundColor = gradient;
+      charts[key].update("none");
       return;
     }
+
+    charts[key] = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            data: pts,
+            borderColor,
+            backgroundColor: gradient,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.4,
+            pointRadius: values.length && values.length <= 12 ? 2 : 0,
+            pointBackgroundColor: borderColor
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { display: false }, tooltip: { enabled: false } },
+        scales: {
+          x: { display: false },
+          y: { display: false, beginAtZero: true }
+        }
+      }
+    });
+  }
+
+  function renderCongestionMatrix(congestion, ratio) {
+    const container = $("kpiCongestionMatrix");
+    if (!container) return;
+    const totalDots = 48; // 4 x 12 grid
+    let activeDots = 0;
+    let toneClass = "active-cyan";
+
+    if (congestion) {
+      const normalized = String(congestion).toLowerCase();
+      if (normalized === "high") {
+        activeDots = 42;
+        toneClass = "active-danger";
+      } else if (normalized === "moderate") {
+        activeDots = 28;
+        toneClass = "active-warn";
+      } else {
+        activeDots = Number.isFinite(ratio) ? Math.max(12, Math.round((1 - ratio + 0.35) * 32)) : 16;
+        toneClass = "active-cyan";
+      }
+    }
+
+    container.replaceChildren();
+    for (let i = 0; i < totalDots; i++) {
+      const dot = document.createElement("span");
+      const isLit = i < activeDots;
+      const cls = isLit ? (i % 3 === 0 && toneClass === "active-cyan" ? "active-violet" : toneClass) : "";
+      dot.className = `dot-cell ${cls}`.trim();
+      container.appendChild(dot);
+    }
+  }
+
+  function baseAxisOptions(yTitle) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { labels: { color: "#9BAEC4", font: { size: 11 } } },
+        tooltip: {
+          backgroundColor: "#0B1730",
+          borderColor: "rgba(0, 212, 255, 0.35)",
+          borderWidth: 1,
+          titleColor: "#F4F7FF",
+          bodyColor: "#9BAEC4"
+        }
+      },
+      scales: {
+        x: {
+          ticks: { color: "#9BAEC4", font: { size: 11 }, maxRotation: 0, autoSkip: true },
+          grid: { color: "rgba(155, 174, 196, 0.08)" }
+        },
+        y: {
+          beginAtZero: true,
+          title: { display: Boolean(yTitle), text: yTitle, color: "#9BAEC4", font: { size: 11 } },
+          ticks: { color: "#9BAEC4", font: { size: 11 } },
+          grid: { color: "rgba(155, 174, 196, 0.08)" }
+        }
+      }
+    };
+  }
+
+  /* ---------- Overview Dashboard Rendering ---------- */
+
+  function buildDerivedAlerts() {
+    const alerts = [];
+    const t = state.traffic;
+    const v = state.video;
+    const f = state.forecast;
+
+    if (t && t.congestion) {
+      const lvl = String(t.congestion);
+      if (lvl === "High" || lvl === "Moderate") {
+        alerts.push({
+          title: `${lvl} congestion at ${state.location?.name || "selected road"}`,
+          detail: `${fmt(t.current_speed, 0)} km/h vs ${fmt(t.free_flow_speed, 0)} km/h free-flow`,
+          tone: lvl === "High" ? "danger" : "warn",
+          time: formatTime(t.fetched_at)
+        });
+      }
+    }
+
+    if (f?.status === "success" && Array.isArray(f.forecast)) {
+      const highForecast = f.forecast.find((item) => item.predicted_congestion === "High");
+      if (highForecast) {
+        alerts.push({
+          title: `Forecast alert (+${highForecast.minutes_ahead} min)`,
+          detail: `Projected ${fmt(highForecast.predicted_speed, 1)} km/h (High congestion)`,
+          tone: "warn",
+          time: "Forecast"
+        });
+      }
+    }
+
+    if (v && Array.isArray(v.roads)) {
+      v.roads.forEach((road) => {
+        if (String(road.density).toUpperCase() === "HIGH" || String(road.density).toUpperCase() === "MODERATE") {
+          alerts.push({
+            title: `${road.density} YOLO density: ${road.road}`,
+            detail: `Avg ${road.average_count} vehicles/frame • Peak ${road.max_count}`,
+            tone: String(road.density).toUpperCase() === "HIGH" ? "danger" : "warn",
+            time: formatTime(state.videoCreatedAt)
+          });
+        }
+      });
+    }
+
+    return alerts;
+  }
+
+  function renderOverview() {
+    const t = state.traffic;
+    const v = state.video;
+    const loc = state.location;
+
+    // Topbar location chip
+    setText("topLocationLabel", loc ? loc.name : "Select AP Location");
+
+    // KPI 1: Total Vehicles Detected
+    const uniqueVehicles = v?.unique_vehicles;
+    const totalDetections = v?.total_detections;
+    const displayVehicles = uniqueVehicles ?? totalDetections;
+    setText("kpiVehiclesValue", displayVehicles != null ? fmt(displayVehicles, 0) : "—");
+    setText(
+      "kpiVehiclesTrend",
+      v
+        ? `${fmt(totalDetections ?? 0, 0)} detections across ${v.frames_processed ?? 0} frames (${v.video_name || "clip"})`
+        : "No YOLO analysis loaded yet"
+    );
+    const tlValues = Array.isArray(v?.frame_timeline) ? v.frame_timeline.map((p) => Number(p.count) || 0) : [];
+    makeSparkline("kpiVehicles", "kpiVehiclesSpark", tlValues, "#00D4FF", "rgba(0, 212, 255, 0.35)", "rgba(37, 99, 235, 0.0)");
+
+    // KPI 2: Traffic Congestion Level
+    const ratio =
+      t?.speed_ratio != null
+        ? Number(t.speed_ratio)
+        : Number(t?.free_flow_speed) > 0
+          ? Number(t.current_speed) / Number(t.free_flow_speed)
+          : NaN;
+    const congestion = t?.congestion || null;
+    setText("kpiCongestionValue", congestion || "—");
+    setText(
+      "kpiCongestionTrend",
+      Number.isFinite(ratio) ? `${fmt(ratio * 100, 0)}% of free-flow speed` : "Query a point on Live Traffic"
+    );
+    const cTag = $("kpiCongestionTag");
+    if (cTag) {
+      cTag.textContent = congestion || "TomTom";
+      cTag.className = `pill-tag ${congestion === "High" ? "danger" : congestion === "Moderate" ? "warn" : congestion ? "live" : ""}`.trim();
+    }
+    renderCongestionMatrix(congestion, ratio);
+
+    // KPI 3: Average Vehicle Speed
+    const speedValEl = $("kpiSpeedValue");
+    if (speedValEl) {
+      speedValEl.innerHTML =
+        t?.current_speed != null ? `${fmt(t.current_speed, 0)} <small>km/h</small>` : "— <small>km/h</small>";
+    }
+    setText(
+      "kpiSpeedTrend",
+      t?.free_flow_speed != null ? `Free-flow baseline: ${fmt(t.free_flow_speed, 0)} km/h` : "Free-flow baseline: —"
+    );
+    const histSpeeds = state.history.slice(-14).map((r) => Number(r.current_speed)).filter(Number.isFinite);
+    const speedSparkVals = histSpeeds.length ? histSpeeds : t?.current_speed != null ? [Number(t.current_speed)] : [];
+    makeSparkline("kpiSpeed", "kpiSpeedSpark", speedSparkVals, "#20D6A0", "rgba(32, 214, 160, 0.32)", "rgba(32, 214, 160, 0.0)");
+
+    // KPI 4: Active Monitoring Locations
+    const activeLocCount = (loc ? 1 : 0) + state.cameras.length;
+    setText("kpiLocationsValue", String(activeLocCount));
+    setText(
+      "kpiLocationsTrend",
+      loc
+        ? `${loc.name.split(",")[0]} • ${state.cameras.length} nearby webcam(s) • ${state.history.length} reading(s)`
+        : "Select a coordinate on Live Traffic"
+    );
+    const locTrendPts = state.history.slice(-10).map((_, idx) => idx + 1);
+    makeSparkline("kpiLocations", "kpiLocationsSpark", locTrendPts, "#7657FF", "rgba(118, 87, 255, 0.28)", "rgba(118, 87, 255, 0.0)");
+
+    // Vehicle Distribution Donut + Legend
+    renderOverviewDonut(v);
+
+    // Pipeline 4-Step Strip + Activity Chart
+    setText("pipeStepLoc", loc ? loc.name.split(",")[0] : "None");
+    setText("pipeBadgeLoc", loc ? `${Number(loc.lat).toFixed(2)}, ${Number(loc.lon).toFixed(2)}` : "AP Bounds");
+    setText("pipeStepSpeed", t?.current_speed != null ? `${fmt(t.current_speed, 0)} km/h` : "—");
+    setText("pipeBadgeSpeed", congestion || "TomTom");
+    setText("pipeStepFrames", v?.frames_processed != null ? `${v.frames_processed}` : "—");
+    setText("pipeBadgeFrames", v?.confidence_threshold != null ? `conf ≥ ${v.confidence_threshold}` : "YOLO");
+    setText("pipeStepHistory", String(state.history.length));
+    renderOverviewActivityChart();
+
+    // Road Insights Bars
+    renderOverviewRoadBars();
+
+    // Flow Efficiency Gauge
+    renderEfficiencyGauge(ratio, congestion);
+
+    // Recent Activity & Alerts
+    const alerts = buildDerivedAlerts();
+    renderAlertsAndActivity(alerts);
+  }
+
+  function renderOverviewDonut(v) {
+    const countsObj = v?.unique_class_counts || v?.class_counts || null;
+    const entries = countsObj
+      ? Object.entries(countsObj)
+          .map(([k, val]) => [k.toLowerCase(), Number(val) || 0])
+          .filter(([, val]) => val > 0)
+          .sort((a, b) => b[1] - a[1])
+      : [];
+
+    const total = entries.reduce((acc, [, val]) => acc + val, 0);
+    setText("donutTotalLabel", total > 0 ? String(total) : "—");
+    setText(
+      "overviewVehicleSubtitle",
+      v ? `Clip: ${v.video_name || "processed"} • ${v.frames_processed ?? 0} sampled frames` : "Breakdown from latest YOLO video analysis"
+    );
+
+    const legendEl = $("vehicleLegendList");
+    if (legendEl) {
+      legendEl.replaceChildren();
+      if (!entries.length) {
+        legendEl.innerHTML = `<div class="legend-row"><span class="legend-swatch" style="background: var(--electric-blue);"></span><div class="legend-info"><b>Awaiting analysis</b><small>Upload a video or load saved YOLO results</small></div><span class="legend-pct">—</span></div>`;
+      } else {
+        entries.forEach(([clsName, count]) => {
+          const pct = total > 0 ? ((count / total) * 100).toFixed(1) : "0.0";
+          const color = CLASS_COLORS[clsName] || "#00D4FF";
+          const label = clsName.charAt(0).toUpperCase() + clsName.slice(1);
+          const row = document.createElement("div");
+          row.className = "legend-row";
+          row.innerHTML = `<span class="legend-swatch" style="background:${color}; box-shadow: 0 0 8px ${color};"></span>
+            <div class="legend-info"><b>${escapeHtml(label)}</b><small>${count} vehicle${count === 1 ? "" : "s"}</small></div>
+            <span class="legend-pct">${pct}%</span>`;
+          legendEl.appendChild(row);
+        });
+      }
+    }
+
+    const canvas = $("overviewDonutChart");
+    if (!canvas || !window.Chart) return;
+    const labels = entries.length ? entries.map(([k]) => k.charAt(0).toUpperCase() + k.slice(1)) : ["No Data"];
+    const values = entries.length ? entries.map(([, val]) => val) : [1];
+    const colors = entries.length ? entries.map(([k]) => CLASS_COLORS[k] || "#00D4FF") : ["rgba(155, 174, 196, 0.14)"];
+
+    if (charts.donut) {
+      charts.donut.data.labels = labels;
+      charts.donut.data.datasets[0].data = values;
+      charts.donut.data.datasets[0].backgroundColor = colors;
+      charts.donut.update("none");
+      return;
+    }
+
+    charts.donut = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels,
+        datasets: [{ data: values, backgroundColor: colors, borderWidth: 0, hoverOffset: 6 }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "72%",
+        animation: false,
+        plugins: { legend: { display: false }, tooltip: { enabled: entries.length > 0 } }
+      }
+    });
+  }
+
+  function renderOverviewActivityChart() {
+    const emptyEl = $("overviewActivityEmpty");
+    const canvas = $("overviewActivityChart");
+    if (!canvas || !window.Chart) return;
+
+    const useTimeline = state.activityMode === "timeline";
+    let labels = [];
+    let data = [];
+    let label = "";
+    let color = "#00D4FF";
+
+    if (useTimeline && Array.isArray(state.video?.frame_timeline) && state.video.frame_timeline.length) {
+      labels = state.video.frame_timeline.map((pt) => `${Number(pt.time_seconds ?? 0).toFixed(1)}s`);
+      data = state.video.frame_timeline.map((pt) => Number(pt.count) || 0);
+      label = "Vehicles in Frame";
+      color = "#00D4FF";
+    } else if (!useTimeline && state.history.length) {
+      const recent = state.history.slice(-20);
+      labels = recent.map((r) => formatTime(r.recorded_at));
+      data = recent.map((r) => Number(r.current_speed) || 0);
+      label = "Speed (km/h)";
+      color = "#168BFF";
+    }
+
+    if (!data.length) {
+      emptyEl?.classList.remove("hidden");
+      return;
+    }
+    emptyEl?.classList.add("hidden");
+
+    const ctx = canvas.getContext("2d");
+    const grad = ctx.createLinearGradient(0, 0, 0, 220);
+    grad.addColorStop(0, useTimeline ? "rgba(0, 217, 255, 0.34)" : "rgba(22, 139, 255, 0.34)");
+    grad.addColorStop(1, "rgba(6, 19, 38, 0)");
+
+    if (charts.activity) {
+      charts.activity.data.labels = labels;
+      charts.activity.data.datasets[0].label = label;
+      charts.activity.data.datasets[0].data = data;
+      charts.activity.data.datasets[0].borderColor = color;
+      charts.activity.data.datasets[0].backgroundColor = grad;
+      charts.activity.update("none");
+      return;
+    }
+
+    charts.activity = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label,
+            data,
+            borderColor: color,
+            backgroundColor: grad,
+            borderWidth: 2.2,
+            fill: true,
+            tension: 0.32,
+            pointRadius: 3,
+            pointBackgroundColor: color
+          }
+        ]
+      },
+      options: baseAxisOptions(useTimeline ? "Vehicles" : "km/h")
+    });
+  }
+
+  function renderOverviewRoadBars() {
+    const container = $("overviewRoadBars");
+    if (!container) return;
+    const roads = Array.isArray(state.video?.roads) ? state.video.roads : [];
+    const items = [];
+
+    if (state.traffic && state.location) {
+      const ratioPct = state.traffic.speed_ratio != null ? Math.round(Number(state.traffic.speed_ratio) * 100) : 0;
+      items.push({
+        name: `${state.location.name.split(",")[0]} (Live Speed)`,
+        metric: `${fmt(state.traffic.current_speed, 0)} / ${fmt(state.traffic.free_flow_speed, 0)} km/h`,
+        pct: Math.max(8, Math.min(100, ratioPct))
+      });
+    }
+
+    roads.forEach((road) => {
+      const maxVal = Math.max(1, Number(road.max_count) || 10);
+      const pct = Math.max(10, Math.min(100, Math.round((Number(road.average_count) / maxVal) * 100)));
+      items.push({
+        name: road.road,
+        metric: `Avg ${road.average_count} / Peak ${road.max_count} (${road.density})`,
+        pct
+      });
+    });
+
+    if (!items.length) {
+      container.innerHTML = `<div class="banner">Run or load a YOLO analysis or check TomTom traffic to populate road bars.</div>`;
+      return;
+    }
+
+    container.replaceChildren();
+    items.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      row.innerHTML = `<div class="bar-meta"><span>${escapeHtml(item.name)}</span><b>${escapeHtml(item.metric)}</b></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${item.pct}%;"></div></div>`;
+      container.appendChild(row);
+    });
+  }
+
+  function renderEfficiencyGauge(ratio, congestion) {
+    const pct = Number.isFinite(ratio) ? Math.max(0, Math.min(100, Math.round(ratio * 100))) : null;
+    setText("efficiencyValue", pct != null ? `${pct}%` : "—");
+    setText("efficiencyTag", congestion || "—");
+    setText(
+      "efficiencyCaption",
+      pct != null
+        ? `Live road speed is at ${pct}% of expected free-flow velocity.`
+        : "Select a location to measure live speed efficiency."
+    );
+
+    const canvas = $("overviewEfficiencyChart");
+    if (!canvas || !window.Chart) return;
+    const filled = pct != null ? pct : 0;
+    const remaining = 100 - filled;
+    const fillColor = filled >= 75 ? "#20D6A0" : filled >= 40 ? "#FFB547" : filled > 0 ? "#FF5268" : "#2563EB";
+
+    if (charts.efficiency) {
+      charts.efficiency.data.datasets[0].data = [filled, remaining];
+      charts.efficiency.data.datasets[0].backgroundColor = [fillColor, "rgba(23, 41, 71, 0.8)"];
+      charts.efficiency.update("none");
+      return;
+    }
+
+    charts.efficiency = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels: ["Flow Ratio", "Slowdown"],
+        datasets: [{ data: [filled, remaining], backgroundColor: [fillColor, "rgba(23, 41, 71, 0.8)"], borderWidth: 0 }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "76%",
+        animation: false,
+        plugins: { legend: { display: false }, tooltip: { enabled: false } }
+      }
+    });
+  }
+
+  function renderAlertsAndActivity(alerts) {
+    const tbody = $("overviewActivityTable");
+    const alertsList = $("alertsListContainer");
+    const popList = $("notifPopoverList");
+    const badge = $("notifBadgeCount");
+    const sideBadge = $("sidebarAlertBadge");
+
+    if (badge) {
+      badge.textContent = String(alerts.length);
+      badge.classList.toggle("hidden", alerts.length === 0);
+    }
+    if (sideBadge) {
+      sideBadge.textContent = String(alerts.length);
+      sideBadge.classList.toggle("hidden", alerts.length === 0);
+    }
+
+    // Update Traffic Density Alerts KPI summary strip
+    const firstRoad = Array.isArray(state.video?.roads) && state.video.roads.length ? state.video.roads[0] : null;
+    const densityText = firstRoad?.density ? String(firstRoad.density).toUpperCase() : null;
+    const avgVehicles = firstRoad?.average_count ?? state.video?.average_visible_vehicles ?? null;
+    const peakVehicles = firstRoad?.max_count ?? state.video?.peak_visible_vehicles ?? null;
+    const congText = state.traffic?.congestion ? String(state.traffic.congestion) : null;
+
+    setText("alertSummaryDensity", densityText || "No Video");
+    setText("alertDensitySource", firstRoad ? (state.video?.video_name || "YOLO video density") : "Upload a road video");
+    setText("alertSummaryAvgVehicles", avgVehicles != null ? `${fmt(avgVehicles, 1)} / frame` : "—");
+    setText("alertSummaryPeakVehicles", peakVehicles != null ? `${fmt(peakVehicles, 0)} peak` : "—");
+
+    let levelLabel = "No Data";
+    let levelTone = "";
+    let levelNote = "Load Live Traffic or Video";
+    if (alerts.some((a) => a.tone === "danger")) {
+      levelLabel = "High Alert";
+      levelTone = "danger";
+      levelNote = `${alerts.length} active warning(s)`;
+    } else if (alerts.some((a) => a.tone === "warn")) {
+      levelLabel = "Moderate Alert";
+      levelTone = "warn";
+      levelNote = `${alerts.length} advisory warning(s)`;
+    } else if (state.traffic || state.video) {
+      levelLabel = "Normal Flow";
+      levelTone = "live";
+      levelNote = congText ? `TomTom: ${congText}` : `YOLO: ${densityText || "LOW"}`;
+    }
+    setText("alertSummaryLevel", levelLabel);
+    setText("alertSummaryStatus", levelNote);
+    const alertBadgeEl = $("alertHeaderBadge");
+    if (alertBadgeEl) {
+      alertBadgeEl.textContent = levelLabel;
+      alertBadgeEl.className = levelTone ? `pill-tag ${levelTone}` : "pill-tag";
+    }
+
+    const rows = [];
+    if (state.traffic && state.location) {
+      rows.push({
+        event: state.location.name.split(",")[0],
+        metric: `${fmt(state.traffic.current_speed, 0)} km/h`,
+        status: state.traffic.congestion || "Live",
+        tone: state.traffic.congestion === "High" ? "danger" : state.traffic.congestion === "Moderate" ? "warn" : "live"
+      });
+    }
+    if (state.video) {
+      rows.push({
+        event: state.video.video_name || "YOLO Clip",
+        metric: `${state.video.unique_vehicles_passed ?? state.video.unique_vehicles ?? state.video.total_detections ?? 0} vehicles`,
+        status: `${state.video.frames_processed ?? 0} frames`,
+        tone: "live"
+      });
+    }
+
+    if (tbody) {
+      tbody.replaceChildren();
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="3" style="color: var(--text-secondary);">No backend events recorded in this session yet.</td></tr>`;
+      } else {
+        rows.forEach((r) => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${escapeHtml(r.event)}</td><td>${escapeHtml(r.metric)}</td><td><span class="pill-tag ${r.tone}">${escapeHtml(r.status)}</span></td>`;
+          tbody.appendChild(tr);
+        });
+      }
+    }
+
+    if (alertsList) {
+      alertsList.replaceChildren();
+      if (alerts.length) {
+        alerts.forEach((a) => {
+          const card = document.createElement("div");
+          card.className = "road-item";
+          card.innerHTML = `<div><b>${escapeHtml(a.title)}</b><div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(a.detail)}</div></div>
+            <span class="pill-tag ${a.tone}">${escapeHtml(a.time)}</span>`;
+          alertsList.appendChild(card);
+        });
+      } else if (state.traffic || state.video) {
+        alertsList.innerHTML = `<div class="banner"><b>Traffic Flow Normal — No Active Congestion Alerts</b><br>Current TomTom congestion (${escapeHtml(congText || "not queried")}) and YOLO video density (${escapeHtml(densityText || "not analyzed")}) are within normal operating limits. Warnings appear automatically when congestion reaches Moderate/High.</div>`;
+      } else {
+        alertsList.innerHTML = `<div class="banner"><b>No Traffic Data Loaded Yet</b><br>Alerts trigger automatically from high TomTom congestion or high YOLO vehicle density. Use the shortcuts below to analyze a road or video.
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Select Road on Live Traffic</button>
+            <button type="button" class="btn btn-primary btn-sm" data-goto-view="vehicle-detection">Analyze Road Video</button>
+          </div></div>`;
+      }
+    }
+    if (popList) {
+      popList.replaceChildren();
+      if (!alerts.length) {
+        popList.innerHTML = `<div class="notif-item"><strong>All monitored corridors nominal</strong><span>No high congestion thresholds triggered.</span></div>`;
+      } else {
+        alerts.forEach((a) => {
+          const item = document.createElement("div");
+          item.className = "notif-item";
+          item.innerHTML = `<strong>${escapeHtml(a.title)}</strong><span>${escapeHtml(a.detail)}</span>`;
+          popList.appendChild(item);
+        });
+      }
+    }
+  }
+
+  /* ---------- Live Traffic Map (Dark Tiles Default + OSM Toggle) ---------- */
+  let map = null;
+  let marker = null;
+  let darkLayer = null;
+  let osmLayer = null;
+  let cameraMarkersLayer = null;
+  let overviewMap = null;
+  let overviewMarker = null;
+  let overviewDarkLayer = null;
+  let overviewOsmLayer = null;
+
+  function initMap() {
+    if (!window.L || !$("map")) return;
 
     map = L.map("map", {
       zoomControl: true,
@@ -356,10 +863,53 @@
       maxBoundsViscosity: 0.75
     }).setView(AP_CENTER, 7);
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    darkLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      maxZoom: 19,
+      subdomains: "abcd",
+      attribution: "&copy; OpenStreetMap &copy; CARTO"
+    });
+
+    osmLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: "&copy; OpenStreetMap contributors"
-    }).addTo(map);
+    });
+
+    if ($("overviewMap")) {
+      overviewMap = L.map("overviewMap", {
+        zoomControl: true,
+        attributionControl: false,
+        maxBounds: AP_BOUNDS,
+        maxBoundsViscosity: 0.75
+      }).setView(AP_CENTER, 7);
+
+      overviewDarkLayer = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+        maxZoom: 19,
+        subdomains: "abcd"
+      });
+      overviewOsmLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19
+      });
+    }
+
+    applyTileLayer(state.tileMode);
+    cameraMarkersLayer = L.layerGroup().addTo(map);
+
+    // Subtle Andhra Pradesh boundary overlay from existing ap-boundary.geojson
+    fetch("ap-boundary.geojson")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((geojson) => {
+        if (!geojson) return;
+        const style = {
+          color: "#00D9FF",
+          weight: 1.2,
+          opacity: 0.35,
+          fillColor: "#168BFF",
+          fillOpacity: 0.05
+        };
+        if (map) L.geoJSON(geojson, { style, interactive: false }).addTo(map);
+        if (overviewMap) L.geoJSON(geojson, { style, interactive: false }).addTo(overviewMap);
+      })
+      .catch(() => {});
 
     map.on("click", async (e) => {
       const lat = Number(e.latlng.lat);
@@ -368,1437 +918,1163 @@
         showBanner("locationMessage", "Please select a point inside Andhra Pradesh.", "warn");
         return;
       }
-      showBanner("locationMessage", "Resolving selected road name…", "info");
+      showBanner("locationMessage", "Resolving selected road name…");
       const name = await reverseGeocode(lat, lon);
       showBanner("locationMessage", "");
-      chooseLocation(lat, lon, name, { autoAdvance: true });
+      selectLocation(lat, lon, name);
     });
 
-    overviewMap = L.map("overviewMap", {
-      zoomControl: true,
-      attributionControl: false
-    }).setView(AP_CENTER, 7);
+    if (state.location) {
+      syncMapMarker(state.location);
+    }
+  }
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap"
-    }).addTo(overviewMap);
+  function applyTileLayer(mode) {
+    state.tileMode = mode === "osm" ? "osm" : "dark";
+    persistState();
+    document.querySelectorAll(".tile-opt").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tile === state.tileMode);
+    });
+    if (map && darkLayer && osmLayer) {
+      if (state.tileMode === "osm") {
+        if (map.hasLayer(darkLayer)) map.removeLayer(darkLayer);
+        if (!map.hasLayer(osmLayer)) osmLayer.addTo(map);
+      } else {
+        if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+        if (!map.hasLayer(darkLayer)) darkLayer.addTo(map);
+      }
+    }
+    if (overviewMap && overviewDarkLayer && overviewOsmLayer) {
+      if (state.tileMode === "osm") {
+        if (overviewMap.hasLayer(overviewDarkLayer)) overviewMap.removeLayer(overviewDarkLayer);
+        if (!overviewMap.hasLayer(overviewOsmLayer)) overviewOsmLayer.addTo(overviewMap);
+      } else {
+        if (overviewMap.hasLayer(overviewOsmLayer)) overviewMap.removeLayer(overviewOsmLayer);
+        if (!overviewMap.hasLayer(overviewDarkLayer)) overviewDarkLayer.addTo(overviewMap);
+      }
+    }
+  }
+
+  function syncMapMarker(loc) {
+    if (!loc || !window.L) return;
+    const icon = L.divIcon({ className: "traffiq-pin", iconSize: [18, 18], iconAnchor: [9, 9] });
+    if (map) {
+      if (marker) {
+        marker.setLatLng([loc.lat, loc.lon]);
+      } else {
+        marker = L.marker([loc.lat, loc.lon], { icon }).addTo(map);
+      }
+      marker.bindPopup(`<b>${escapeHtml(loc.name)}</b><br>${Number(loc.lat).toFixed(4)}, ${Number(loc.lon).toFixed(4)}`);
+      map.setView([loc.lat, loc.lon], 13, { animate: false });
+    }
+    if (overviewMap) {
+      if (overviewMarker) {
+        overviewMarker.setLatLng([loc.lat, loc.lon]);
+      } else {
+        overviewMarker = L.marker([loc.lat, loc.lon], { icon }).addTo(overviewMap);
+      }
+      overviewMarker.bindPopup(`<b>${escapeHtml(loc.name)}</b>`);
+      overviewMap.setView([loc.lat, loc.lon], 12, { animate: false });
+      setText("overviewMapCaption", `Monitoring: ${loc.name} (${Number(loc.lat).toFixed(4)}, ${Number(loc.lon).toFixed(4)})`);
+    }
   }
 
   async function reverseGeocode(lat, lon) {
     try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
-      const data = await fetchJsonWithTimeout(url, {}, 8000);
+      const data = await fetchJson(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`, {}, 8000);
       const a = data.address || {};
-      return (
-        a.road ||
-        a.suburb ||
-        a.neighbourhood ||
-        a.city ||
-        a.town ||
-        a.village ||
-        data.name ||
-        data.display_name ||
-        `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`
-      );
+      return a.road || a.suburb || a.city || a.town || a.village || data.display_name || `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
     } catch {
       return `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
     }
   }
 
-  function syncLocationUI(loc) {
-    const hasLoc = Boolean(loc);
-    const coords = hasLoc ? `${Number(loc.lat).toFixed(5)}, ${Number(loc.lon).toFixed(5)}` : "—";
-    setText("selectedPlace", hasLoc ? loc.name : "No location selected");
-    setText("selectedCoordinates", hasLoc ? coords : "Choose a location on the map or search above");
-    setText("trafficPlace", hasLoc ? loc.name : "No location selected");
-    setText("trafficCoords", coords);
-    setText("overviewPlace", hasLoc ? loc.name : "No location selected");
-    setText("overviewCoords", hasLoc ? coords : "Coordinates will appear here.");
-
-    const continueBtn = $("locationContinue");
-    if (continueBtn) continueBtn.disabled = !hasLoc;
-
-    if (hasLoc && map) {
-      if (marker) {
-        marker.setLatLng([loc.lat, loc.lon]);
-      } else {
-        marker = L.marker([loc.lat, loc.lon]).addTo(map);
-      }
-      marker.bindPopup(`<b>${escapeHtml(loc.name)}</b><br>${coords}`).openPopup();
-      map.setView([loc.lat, loc.lon], 14, { animate: false });
-    }
-
-    if (hasLoc && overviewMap) {
-      if (overviewMarker) {
-        overviewMarker.setLatLng([loc.lat, loc.lon]);
-      } else {
-        overviewMarker = L.marker([loc.lat, loc.lon]).addTo(overviewMap);
-      }
-      overviewMarker.bindPopup(escapeHtml(loc.name));
-      overviewMap.setView([loc.lat, loc.lon], 13, { animate: false });
-    }
+  async function queryNominatimAP(qText) {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.search = new URLSearchParams({
+      q: qText,
+      format: "jsonv2",
+      limit: "6",
+      viewbox: "76.75,19.15,84.85,12.55",
+      bounded: "1"
+    });
+    const res = await fetchJson(url.toString(), {}, 10000);
+    return Array.isArray(res) ? res : [];
   }
 
-  function resetTrafficDisplayForNewLocation() {
-    setText("currentSpeed", "—");
-    setText("freeFlowSpeed", "—");
-    setText("speedRatio", "—");
-    setText("congestionLevel", "—");
-    setText("speedNote", "Loading traffic data…");
-    setText("trafficUpdated", "Requesting TomTom flow…");
-    setText("trafficInsight", "Fetching traffic data for the newly selected location…");
-    showBanner("trafficStatusBanner", "");
-    showBanner("historyStatusBanner", "");
-    $("speedChartEmpty")?.classList.remove("hidden");
-    $("historyChartEmpty")?.classList.remove("hidden");
-    setText("historyCountTag", "0 readings");
-    const histList = $("historyList");
-    if (histList) {
-      histList.replaceChildren();
-      histList.classList.add("hidden");
-    }
-    setText("forecastStatusTag", "Checking");
-    setText("forecastBody", "Checking saved readings for forecast…");
-    setText("reportTrafficStatus", "Loading…");
-    setText("reportHistoryStatus", "Loading…");
-    setText("reportForecastStatus", "Checking…");
-  }
-
-  function chooseLocation(rawLat, rawLon, rawName, options = {}) {
-    const lat = Number(rawLat);
-    const lon = Number(rawLon);
-    if (!insideAP(lat, lon)) {
-      showBanner("locationMessage", "Selected coordinates are outside Andhra Pradesh bounds.", "warn");
-      return;
-    }
-
-    const name = (rawName && String(rawName).trim()) || `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
-    const locationChanged = !isSameLocation(state.location, lat, lon);
-
-    state.location = { lat, lon, name };
-
-    if (locationChanged) {
-      if (inFlightTrafficController) {
-        inFlightTrafficController.abort();
-        inFlightTrafficController = null;
-        inFlightTrafficPromise = null;
-        inFlightTrafficKey = null;
-      }
-      state.traffic = null;
-      state.history = [];
-      state.forecast = null;
-      resetTrafficDisplayForNewLocation();
-    }
-
-    persistState();
-    const searchInput = $("placeSearch");
-    if (searchInput && document.activeElement !== searchInput) {
-      searchInput.value = name;
-    }
-    syncLocationUI(state.location);
-    renderOverview();
-
-    const shouldAutoAdvance = Boolean(options.autoAdvance) && state.activeTab === "location";
-    if (shouldAutoAdvance) {
-      switchTab("traffic");
-      loadTraffic();
-    }
-  }
-
-  async function searchPlaces() {
-    const query = $("placeSearch").value.trim();
-    const results = $("searchResults");
-    results.replaceChildren();
-    if (!query || isSearching) return;
-
-    isSearching = true;
-    $("searchButton").disabled = true;
-    showBanner("locationMessage", "");
-
-    const hint = document.createElement("div");
-    hint.className = "chart-empty";
-    hint.textContent = "Searching Andhra Pradesh…";
-    results.appendChild(hint);
-
+  async function searchPlaces(queryInput) {
+    const query = (queryInput ?? $("placeSearch")?.value ?? "").trim();
+    const resultsEl = $("searchResults");
+    if (!query || !resultsEl) return;
+    resultsEl.innerHTML = `<div class="banner">Searching Andhra Pradesh…</div>`;
     try {
-      const url = new URL("https://nominatim.openstreetmap.org/search");
-      url.search = new URLSearchParams({
-        q: `${query}, Andhra Pradesh, India`,
-        format: "jsonv2",
-        limit: "6",
-        viewbox: "76.75,19.15,84.85,12.55",
-        bounded: "1"
-      });
-      const data = await fetchJsonWithTimeout(url.toString(), {}, 10000);
-      results.replaceChildren();
+      let items = await queryNominatimAP(`${query}, Andhra Pradesh, India`);
+      if (!items.length) {
+        // Normalize joined Indian place words (e.g. "Madhuranagar" -> "Madhura Nagar").
+        const spaced = query.replace(/([a-z])(nagar|puram|pur|peta|palli|colony|circle|pet)/gi, "$1 $2");
+        if (spaced.toLowerCase() !== query.toLowerCase()) {
+          items = await queryNominatimAP(`${spaced}, Andhra Pradesh, India`);
+        }
+      }
+      if (!items.length) {
+        const rawFallback = await queryNominatimAP(query);
+        items = rawFallback.filter(
+          (item) =>
+            insideAP(Number(item.lat), Number(item.lon)) &&
+            /andhra pradesh/i.test(String(item.display_name || ""))
+        );
+      }
 
-      if (!Array.isArray(data) || !data.length) {
-        const empty = document.createElement("div");
-        empty.className = "chart-empty";
-        empty.textContent = "No Andhra Pradesh results found. Try a nearby city, highway, or junction.";
-        results.appendChild(empty);
+      resultsEl.replaceChildren();
+      if (!items.length) {
+        resultsEl.innerHTML = `<div class="banner warn">No Andhra Pradesh results found for "${escapeHtml(query)}". Try adding a city (e.g. "Madhura Nagar, Vijayawada") or click a preset chip above.</div>`;
         return;
       }
-
-      data.forEach((item) => {
+      items.forEach((item) => {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "search-result";
+        btn.className = "search-result-btn";
         btn.textContent = item.display_name;
         btn.addEventListener("click", () => {
-          results.replaceChildren();
-          chooseLocation(item.lat, item.lon, item.display_name, { autoAdvance: true });
+          resultsEl.replaceChildren();
+          selectLocation(Number(item.lat), Number(item.lon), item.display_name);
         });
-        results.appendChild(btn);
+        resultsEl.appendChild(btn);
       });
     } catch (err) {
-      results.replaceChildren();
-      showBanner("locationMessage", `Place search failed: ${err.message}`, "error");
-    } finally {
-      isSearching = false;
-      $("searchButton").disabled = false;
+      resultsEl.innerHTML = `<div class="banner error">Place search failed: ${escapeHtml(err.message)}</div>`;
     }
   }
 
-  function handleCurrentLocation() {
-    if (isGeolocating) return;
-    if (!navigator.geolocation) {
-      showBanner("locationMessage", "Your browser does not support geolocation.", "error");
+  function selectLocation(lat, lon, name) {
+    if (!insideAP(lat, lon)) {
+      showBanner("locationMessage", "Selected coordinate is outside Andhra Pradesh bounds.", "warn");
       return;
     }
+    state.location = { lat, lon, name };
+    state.traffic = null;
+    state.history = [];
+    state.forecast = null;
+    state.cameras = [];
+    persistState();
 
-    const button = $("currentLocationButton");
-    isGeolocating = true;
-    button.disabled = true;
-    button.textContent = "Getting current location…";
-    showBanner("locationMessage", "Requesting device coordinates…", "info");
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        isGeolocating = false;
-        button.disabled = false;
-        button.textContent = "⌖ Use Current Location";
-        const { latitude: lat, longitude: lon } = pos.coords;
-        if (!insideAP(lat, lon)) {
-          showBanner(
-            "locationMessage",
-            `Your current position (${lat.toFixed(4)}, ${lon.toFixed(4)}) is outside Andhra Pradesh. Search or click the AP map instead.`,
-            "warn"
-          );
-          return;
-        }
-        const name = await reverseGeocode(lat, lon);
-        showBanner("locationMessage", "");
-        chooseLocation(lat, lon, name, { autoAdvance: true });
-      },
-      (err) => {
-        isGeolocating = false;
-        button.disabled = false;
-        button.textContent = "⌖ Use Current Location";
-        const msg =
-          err.code === 1
-            ? "Location permission was denied. Please allow permission or select a point on the map."
-            : "Unable to determine your location. Please search or click the map.";
-        showBanner("locationMessage", msg, "warn");
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
-    );
-  }
-
-  function deriveCongestion(ratio) {
-    if (!Number.isFinite(ratio)) return "Unavailable";
-    if (ratio >= 0.75) return "Low";
-    if (ratio >= 0.4) return "Moderate";
-    return "High";
-  }
-
-  function makeInsight(current, free, ratio, congestion) {
-    if (!Number.isFinite(current) || !Number.isFinite(free)) {
-      return "Traffic speed values were not returned by the connected API.";
-    }
-    if (Number.isFinite(ratio) && ratio >= 0.75) {
-      return `Traffic is flowing smoothly near free-flow speed (${fmt(current, 0)} km/h vs ${fmt(free, 0)} km/h free-flow). Congestion is ${congestion}.`;
-    }
-    if (Number.isFinite(ratio) && ratio >= 0.4) {
-      return `Moderate slowdown detected (${fmt(current, 0)} km/h vs ${fmt(free, 0)} km/h free-flow). Congestion is ${congestion}.`;
-    }
-    return `Heavy slowdown detected (${fmt(current, 0)} km/h vs ${fmt(free, 0)} km/h free-flow). Congestion is ${congestion}.`;
-  }
-
-  function baseChartOptions(yAxisLabel) {
-    return {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      transitions: {
-        active: {
-          animation: { duration: 0 }
-        }
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: { enabled: true }
-      },
-      scales: {
-        x: {
-          ticks: { color: "#7891ae", font: { size: 10 }, maxRotation: 0, autoSkip: true },
-          grid: { color: "#1b2e43" }
-        },
-        y: {
-          beginAtZero: true,
-          title: { display: Boolean(yAxisLabel), text: yAxisLabel, color: "#7891ae" },
-          ticks: { color: "#7891ae", font: { size: 10 } },
-          grid: { color: "#1b2e43" }
-        }
-      }
-    };
-  }
-
-  function updateSpeedChart(current, free) {
-    const emptyEl = $("speedChartEmpty");
-    if (!window.Chart || !Number.isFinite(current) || !Number.isFinite(free)) {
-      emptyEl?.classList.remove("hidden");
-      return;
-    }
-
-    emptyEl?.classList.add("hidden");
-    const values = [current, free];
-
-    if (speedChart) {
-      speedChart.data.datasets[0].data = values;
-      speedChart.update("none");
-      return;
-    }
-
-    const canvas = $("speedChart");
-    if (!canvas) return;
-    speedChart = new Chart(canvas, {
-      type: "bar",
-      data: {
-        labels: ["Current speed", "Free-flow speed"],
-        datasets: [
-          {
-            label: "Speed (km/h)",
-            data: values,
-            backgroundColor: ["#3678f6", "#36c5e8"],
-            borderRadius: 8,
-            maxBarThickness: 54
-          }
-        ]
-      },
-      options: baseChartOptions("km/h")
-    });
-  }
-
-  function renderTrafficData(data) {
-    if (!data) return;
-    const current = Number(data.current_speed);
-    const free = Number(data.free_flow_speed);
-    const ratio =
-      data.speed_ratio != null && Number.isFinite(Number(data.speed_ratio))
-        ? Number(data.speed_ratio)
-        : free > 0
-          ? current / free
-          : NaN;
-
-    const currentEl = $("currentSpeed");
-    if (currentEl) {
-      currentEl.innerHTML = Number.isFinite(current)
-        ? `${fmt(current, 0)} <small>km/h</small>`
-        : "—";
-    }
-    const freeEl = $("freeFlowSpeed");
-    if (freeEl) {
-      freeEl.innerHTML = Number.isFinite(free)
-        ? `${fmt(free, 0)} <small>km/h</small>`
-        : "—";
-    }
-
-    setText("speedRatio", Number.isFinite(ratio) ? `${fmt(ratio * 100, 0)}%` : "—");
-    const congestion = data.congestion || deriveCongestion(ratio);
-    setText("congestionLevel", congestion);
-
-    const sourceLabel = data.source || "TomTom Traffic Flow API";
-    const updatedLabel = data.fetched_at ? ` • ${formatChartTime(data.fetched_at)}` : "";
-    setText("trafficUpdated", `${sourceLabel}${updatedLabel}`);
-    setText("speedNote", Number.isFinite(ratio) ? `${fmt(ratio * 100, 0)}% of free-flow speed` : "Current traffic speed");
-    setText("trafficInsight", makeInsight(current, free, ratio, congestion));
-
-    updateVehicleVolumeNote(data);
-    updateSpeedChart(current, free);
-    setText("reportTrafficStatus", `Loaded (${sourceLabel})`);
+    setText("selectedPlace", name);
+    setText("selectedCoordinates", `${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+    syncMapMarker(state.location);
+    renderRoadTrafficConditions();
+    renderCamerasView();
     renderOverview();
+    loadTraffic();
   }
 
-  function updateVehicleVolumeNote(trafficData = state.traffic) {
-    const video = state.video || {};
-    const roads = Array.isArray(video.roads) ? video.roads : [];
-    const count = video.total_detections ?? video.vehicle_count;
+  /* ---------- Backend API Queries ---------- */
 
-    if (trafficData && trafficData.vehicle_volume != null) {
-      setText(
-        "volumeNote",
-        `Traffic source volume: ${trafficData.vehicle_volume} (${trafficData.volume_source || trafficData.source || "API"}).`
-      );
-    } else if (count != null && Number.isFinite(Number(count))) {
-      setText(
-        "volumeNote",
-        `Latest processed YOLO clip reports ${fmt(Number(count), 0)} detections (video analysis only, not live TomTom road volume).`
-      );
-    } else if (roads.length) {
-      const avgSum = roads.reduce((sum, r) => sum + (Number(r.average_count) || 0), 0);
-      setText(
-        "volumeNote",
-        `TomTom does not supply vehicle counts. Latest YOLO clip (${video.video_name || "processed video"}) averages ${fmt(avgSum, 1)} vehicles/frame across ${roads.length} road approach(es).`
-      );
-    } else {
-      setText(
-        "volumeNote",
-        "TomTom speed endpoints do not provide vehicle counts. Genuine counts appear only when a verified source provides them."
-      );
-    }
+  function setHealthBadge(id, text, tone) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = tone ? `pill-tag ${tone}` : "pill-tag";
   }
 
-  function renderHistoryData(rows) {
-    const list = Array.isArray(rows) ? rows : [];
-    setText("historyCountTag", `${list.length} reading${list.length === 1 ? "" : "s"}`);
+  async function checkBackend() {
+    const pill = $("backendStatusPill");
+    const dot = $("backendStatusDot");
+    try {
+      let health = null;
+      try {
+        health = await fetchJson(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 12000);
+      } catch (primaryErr) {
+        health = null;
+      }
 
-    const recent = list.slice(-20);
-    const validRows = recent.filter((item) => Number.isFinite(Number(item.current_speed ?? item.speed)));
-    const labels = validRows.map((item) =>
-      formatChartTime(item.recorded_at || item.created_at || item.timestamp || item.time)
-    );
-    const values = validRows.map((item) => Number(item.current_speed ?? item.speed));
+      const isValidTraffiqHealth = (h) =>
+        Boolean(h && typeof h === "object" && "tomtom_key_configured" in h && "history_database" in h);
 
-    const emptyEl = $("historyChartEmpty");
-    if (values.length && window.Chart) {
-      emptyEl?.classList.add("hidden");
-      if (historyChart) {
-        historyChart.data.labels = labels;
-        historyChart.data.datasets[0].data = values;
-        historyChart.update("none");
-      } else {
-        const canvas = $("historyChart");
-        if (canvas) {
-          historyChart = new Chart(canvas, {
-            type: "line",
-            data: {
-              labels,
-              datasets: [
-                {
-                  label: "Current speed (km/h)",
-                  data: values,
-                  borderColor: "#36c5e8",
-                  backgroundColor: "#36c5e822",
-                  fill: true,
-                  tension: 0.3,
-                  pointRadius: 3
-                }
-              ]
-            },
-            options: baseChartOptions("km/h")
-          });
+      // If default port 8000 is offline or occupied by another app locally, auto-check isolated port 8001.
+      const isLocalHost =
+        window.location.hostname === "127.0.0.1" ||
+        window.location.hostname === "localhost" ||
+        window.location.protocol === "file:";
+      const hasExplicitOverride = Boolean(
+        (localStorage.getItem(API_OVERRIDE_KEY) || "").trim() ||
+          (typeof window.NEXUS_API_BASE === "string" && window.NEXUS_API_BASE.trim())
+      );
+
+      if (!isValidTraffiqHealth(health) && isLocalHost && !hasExplicitOverride && API_BASE === "http://127.0.0.1:8000") {
+        const altBase = "http://127.0.0.1:8001";
+        const altHealth = await fetchJson(`${altBase}${ENDPOINTS.health}`, { cache: "no-store" }, 12000);
+        if (isValidTraffiqHealth(altHealth)) {
+          API_BASE = altBase;
+          health = altHealth;
+          if ($("settingsApiUrl")) $("settingsApiUrl").value = API_BASE;
         }
       }
-    } else {
-      emptyEl?.classList.remove("hidden");
-    }
 
-    const histListEl = $("historyList");
-    if (histListEl) {
-      histListEl.replaceChildren();
-      if (list.length) {
-        const latestSix = [...list].reverse().slice(0, 6);
-        latestSix.forEach((row) => {
-          const itemEl = document.createElement("div");
-          itemEl.className = "history-row";
-
-          const timeSpan = document.createElement("span");
-          timeSpan.textContent = formatTimestamp(
-            row.recorded_at || row.created_at || row.timestamp || row.time
-          );
-
-          const speedBold = document.createElement("b");
-          const cur = fmt(row.current_speed ?? row.speed, 0);
-          const free = row.free_flow_speed != null ? ` / ${fmt(row.free_flow_speed, 0)}` : "";
-          speedBold.textContent = `${cur}${free} km/h`;
-
-          const pill = document.createElement("span");
-          const cong = String(row.congestion || "—");
-          const cls = cong.toLowerCase();
-          pill.className = `history-pill${cls === "moderate" ? " moderate" : cls === "high" ? " high" : ""}`;
-          pill.textContent = cong;
-
-          itemEl.append(timeSpan, speedBold, pill);
-          histListEl.appendChild(itemEl);
-        });
-        histListEl.classList.remove("hidden");
-      } else {
-        histListEl.classList.add("hidden");
+      if (!isValidTraffiqHealth(health)) {
+        throw new Error("TRAFFIQ-AI backend /health schema not found");
       }
-    }
 
-    setText(
-      "reportHistoryStatus",
-      list.length ? `${list.length} saved reading${list.length === 1 ? "" : "s"}` : "No readings saved for this point"
-    );
-    renderOverview();
-  }
+      state.backend.healthy = health?.status === "ok" || health?.status === "degraded";
+      state.backend.tomtomConfigured = Boolean(health?.tomtom_key_configured);
+      const dbConnected = health?.history_database === "connected";
+      const yoloReady = Boolean(health?.yolo_model_ready);
 
-  function renderForecastData(data) {
-    const tag = $("forecastStatusTag");
-    const body = $("forecastBody");
-    if (!body) return;
+      setHealthBadge("sysBackendBadge", "Backend Online", "live");
+      setHealthBadge(
+        "sysTomTomBadge",
+        state.backend.tomtomConfigured ? "TomTom Connected" : "TomTom Key Missing",
+        state.backend.tomtomConfigured ? "live" : "warn"
+      );
+      setHealthBadge(
+        "sysDbBadge",
+        dbConnected ? "Database Connected" : "Database Error",
+        dbConnected ? "live" : "danger"
+      );
+      setHealthBadge(
+        "sysYoloBadge",
+        health?.yolo_model_ready === false ? "YOLO Weights Missing" : "YOLO Model Ready",
+        health?.yolo_model_ready === false ? "danger" : "live"
+      );
+      if ($("kpiVehiclesTag")) {
+        $("kpiVehiclesTag").textContent = health?.yolo_model_ready === false ? "YOLO Missing" : "YOLO Ready";
+        $("kpiVehiclesTag").className = `pill-tag ${health?.yolo_model_ready === false ? "danger" : "live"}`;
+      }
 
-    if (!data) {
-      if (tag) tag.textContent = "Waiting";
-      body.textContent = "Select a location to check forecast availability.";
-      setText("reportForecastStatus", "Not loaded");
+      if (health?.status === "ok" && state.backend.tomtomConfigured) {
+        setText("connectionStatus", "Backend Online • TomTom Ready");
+        if (pill) pill.className = "status-pill";
+        if (dot) dot.className = "live-dot";
+      } else {
+        setText("connectionStatus", "Backend Degraded • Check Strip");
+        if (pill) pill.className = "status-pill warn";
+        if (dot) dot.className = "live-dot warn";
+      }
+    } catch {
+      state.backend.healthy = false;
+      setText("connectionStatus", "Backend Offline");
+      if (pill) pill.className = "status-pill error";
+      if (dot) dot.className = "live-dot error";
+      setHealthBadge("sysBackendBadge", "Backend Offline", "danger");
+      setHealthBadge("sysTomTomBadge", "TomTom Unavailable", "danger");
+      setHealthBadge("sysDbBadge", "Database Unreachable", "danger");
+      setHealthBadge("sysYoloBadge", "YOLO Unreachable", "danger");
+      if ($("kpiVehiclesTag")) {
+        $("kpiVehiclesTag").textContent = "Offline";
+        $("kpiVehiclesTag").className = "pill-tag danger";
+      }
       return;
     }
 
-    if (data.status === "success" && Array.isArray(data.forecast) && data.forecast.length) {
-      if (tag) tag.textContent = `${data.readings_used || "3+"} readings`;
-      body.replaceChildren();
-      data.forecast.forEach((pt) => {
-        const card = document.createElement("div");
-        card.className = "forecast-card";
-
-        const title = document.createElement("small");
-        title.textContent = `In ${pt.minutes_ahead} minutes`;
-
-        const val = document.createElement("b");
-        val.textContent = `${fmt(pt.predicted_speed, 1)} km/h`;
-
-        const meta = document.createElement("span");
-        const pct = pt.speed_ratio != null ? `${fmt(Number(pt.speed_ratio) * 100, 0)}% ratio • ` : "";
-        meta.textContent = `${pct}${pt.predicted_congestion || "—"} congestion`;
-
-        card.append(title, val, meta);
-        body.appendChild(card);
-      });
-      setText("reportForecastStatus", "Available (5 & 10 min trend)");
-      return;
-    }
-
-    const avail = data.readings_available ?? 0;
-    const req = data.required_readings ?? 3;
-    if (tag) tag.textContent = `${avail}/${req} readings`;
-    body.textContent = data.message || `Collecting readings (${avail}/${req} needed for speed trend forecast).`;
-    setText("reportForecastStatus", `Collecting data (${avail}/${req} readings)`);
-  }
-
-  async function loadHistory(loc, seq) {
     try {
-      const data = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.history), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ latitude: loc.lat, longitude: loc.lon })
-      });
-
-      if (seq !== trafficRequestSeq || locationKey(state.location) !== locationKey(loc)) return;
-
-      const rows = Array.isArray(data)
-        ? data
-        : Array.isArray(data?.readings)
-          ? data.readings
-          : Array.isArray(data?.history)
-            ? data.history
-            : [];
-
-      state.history = rows;
-      persistState();
-      showBanner("historyStatusBanner", "");
-      renderHistoryData(rows);
-    } catch (err) {
-      if (err.isAborted || seq !== trafficRequestSeq) return;
-      if (state.history.length) {
-        showBanner(
-          "historyStatusBanner",
-          `History refresh failed (${err.message}). Keeping previously loaded readings.`,
-          "warn"
-        );
-      } else {
-        showBanner("historyStatusBanner", `Could not load history: ${err.message}`, "error");
-        setText("reportHistoryStatus", "Unavailable");
-      }
-    }
-  }
-
-  async function loadForecast(loc, seq) {
-    try {
-      const data = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.forecast), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ latitude: loc.lat, longitude: loc.lon })
-      });
-
-      if (seq !== trafficRequestSeq || locationKey(state.location) !== locationKey(loc)) return;
-
-      state.forecast = data;
-      persistState();
-      renderForecastData(data);
-    } catch (err) {
-      if (err.isAborted || seq !== trafficRequestSeq) return;
-      if (!state.forecast) {
-        setText("forecastStatusTag", "Unavailable");
-        setText("forecastBody", `Forecast unavailable: ${err.message}`);
-        setText("reportForecastStatus", "Unavailable");
-      }
+      const schema = await fetchJson(apiUrl(ENDPOINTS.openapi), { cache: "no-store" }, 15000);
+      const paths = schema?.paths ? Object.keys(schema.paths) : [];
+      state.backend.uploadRoute = paths.includes(ENDPOINTS.videoUpload) ? ENDPOINTS.videoUpload : null;
+      showBanner(
+        "videoIntegrationNotice",
+        state.backend.uploadRoute
+          ? `YOLO + IoU video upload endpoint active (${state.backend.uploadRoute}).`
+          : "Video upload endpoint unreachable. Check backend status.",
+        state.backend.uploadRoute ? "info" : "warn"
+      );
+    } catch {
+      showBanner("videoIntegrationNotice", "Could not inspect backend OpenAPI schema.", "warn");
     }
   }
 
   async function loadTraffic() {
     if (!state.location) {
-      showBanner(
-        "trafficStatusBanner",
-        "No location selected yet. Choose a road or junction on Tab 1 first.",
-        "warn"
-      );
+      showBanner("trafficStatusBanner", "Select a road or junction on Live Traffic first.", "warn");
       return;
     }
-
-    const loc = { ...state.location };
-    const key = locationKey(loc);
-
-    if (inFlightTrafficPromise && inFlightTrafficKey === key) {
-      return inFlightTrafficPromise;
-    }
-
-    if (inFlightTrafficController) {
-      inFlightTrafficController.abort();
-    }
-
-    const controller = new AbortController();
-    inFlightTrafficController = controller;
-    inFlightTrafficKey = key;
-    const seq = ++trafficRequestSeq;
-
-    const refreshBtn = $("refreshTraffic");
-    if (refreshBtn) {
-      refreshBtn.disabled = true;
-      refreshBtn.textContent = "↻ Refreshing…";
-    }
-
-    if (!state.traffic) {
-      setText("trafficInsight", "Fetching live traffic data from FastAPI/TomTom…");
-    } else {
-      showBanner("trafficStatusBanner", "Refreshing traffic data while keeping last saved result…", "info");
-    }
-
-    const task = (async () => {
-      try {
-        const data = await fetchJsonWithTimeout(
-          apiUrl(ENDPOINTS.traffic),
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ latitude: loc.lat, longitude: loc.lon }),
-            signal: controller.signal
-          },
-          REQUEST_TIMEOUT_MS
-        );
-
-        if (seq !== trafficRequestSeq || locationKey(state.location) !== key) return;
-
-        state.traffic = { ...data, fetched_at: new Date().toISOString() };
-        persistState();
-        showBanner("trafficStatusBanner", "");
-        renderTrafficData(state.traffic);
-
-        await Promise.allSettled([
-          loadHistory(loc, seq),
-          loadForecast(loc, seq)
-        ]);
-      } catch (err) {
-        if (err.isAborted || seq !== trafficRequestSeq) return;
-
-        if (state.traffic) {
-          showBanner(
-            "trafficStatusBanner",
-            `Refresh failed (${err.message}). Keeping last successful traffic reading.`,
-            "warn"
-          );
-          setText("reportTrafficStatus", "Showing last successful data");
-        } else {
-          showBanner("trafficStatusBanner", `Traffic request failed: ${err.message}`, "error");
-          setText("trafficInsight", `Traffic data unavailable: ${err.message}`);
-          setText("reportTrafficStatus", "Unavailable");
-        }
-      } finally {
-        if (inFlightTrafficController === controller) {
-          inFlightTrafficController = null;
-          inFlightTrafficPromise = null;
-          inFlightTrafficKey = null;
-        }
-        if (refreshBtn) {
-          refreshBtn.disabled = false;
-          refreshBtn.textContent = "↻ Refresh traffic";
-        }
-      }
-    })();
-
-    inFlightTrafficPromise = task;
-    return task;
-  }
-
-  function showMessage(text, id = "videoMessage") {
-    const el = $(id);
-    if (el) el.textContent = text;
-  }
-
-  function clearSelectedVideo() {
-    state.videoFile = null;
-    if (state.videoPreviewUrl) {
-      URL.revokeObjectURL(state.videoPreviewUrl);
-      state.videoPreviewUrl = null;
-    }
-    const input = $("videoFile");
-    if (input) input.value = "";
-    $("videoSelected")?.classList.add("hidden");
-    const preview = $("videoPreview");
-    if (preview) {
-      preview.classList.add("hidden");
-      preview.removeAttribute("src");
-      preview.load();
-    }
-    hideAnnotatedPlayer();
-    $("uploadProgress")?.classList.add("hidden");
-    const btn = $("analyzeVideoButton");
-    if (btn) btn.disabled = true;
-    showMessage("No video selected.", "videoMessage");
-  }
-
-  function selectVideo(file) {
-    if (!file) return;
-    const allowed = /\.(mp4|avi|mov|mkv|webm)$/i.test(file.name);
-    if (!allowed) {
-      showMessage("Please select an MP4, AVI, MOV, MKV, or WEBM video file.", "videoMessage");
-      return;
-    }
-
-    if (state.videoPreviewUrl) {
-      URL.revokeObjectURL(state.videoPreviewUrl);
-      state.videoPreviewUrl = null;
-    }
-
-    // Clear previous video results so old saved results are never shown as the new video's output.
-    state.video = null;
-    state.videoCreatedAt = null;
-    state.videoAnalysisId = null;
-    persistState();
-    renderVideo(null);
-    $("uploadProgress")?.classList.add("hidden");
-
-    state.videoFile = file;
-    $("videoSelected")?.classList.remove("hidden");
-    setText("videoFilename", file.name);
-    setText("videoFilesize", `${(file.size / 1024 / 1024).toFixed(2)} MB`);
-    $("analyzeVideoButton").disabled = false;
-
-    const preview = $("videoPreview");
-    if (preview) {
-      const url = URL.createObjectURL(file);
-      state.videoPreviewUrl = url;
-      preview.src = url;
-      preview.classList.remove("hidden");
-      preview.onerror = () => {
-        showMessage(
-          `Selected "${file.name}". Your browser cannot natively decode this codec for inline playback (common for .avi files), but clicking Upload & Analyze Video will run YOLO on the backend.`,
-          "videoMessage"
-        );
-      };
-    }
-
-    showMessage(
-      `Selected "${file.name}". Click Upload & Analyze Video to run your trained YOLO model on this video.`,
-      "videoMessage"
-    );
-  }
-
-  function setProgress(percent, label) {
-    const bar = $("progressBar");
-    if (bar) bar.style.width = `${percent}%`;
-    setText("progressPercent", `${percent}%`);
-    setText("progressText", label);
-  }
-
-  function uploadVideoToRoute(file, route) {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", apiUrl(route));
-      xhr.timeout = 300000;
-      let elapsedTimer = null;
-      const stopTimer = () => {
-        if (elapsedTimer) {
-          clearInterval(elapsedTimer);
-          elapsedTimer = null;
-        }
-      };
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          const pct = Math.min(90, Math.round((e.loaded / e.total) * 90));
-          setProgress(pct, "Uploading video…");
-        }
-      };
-      xhr.upload.onload = () => {
-        const startedAt = Date.now();
-        setProgress(95, "Running YOLO detection & tracking… (0s)");
-        stopTimer();
-        elapsedTimer = setInterval(() => {
-          const secs = Math.floor((Date.now() - startedAt) / 1000);
-          setProgress(95, `Running YOLO detection & tracking… (${secs}s)`);
-        }, 1000);
-      };
-      xhr.onload = () => {
-        stopTimer();
-        let data = {};
-        try {
-          data = JSON.parse(xhr.responseText);
-        } catch {
-          data = {};
-        }
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(data);
-        } else {
-          reject(new Error(data.detail || `HTTP ${xhr.status}`));
-        }
-      };
-      xhr.onerror = () => {
-        stopTimer();
-        reject(new Error("Network error — check that the FastAPI backend is running on 127.0.0.1:8000"));
-      };
-      xhr.ontimeout = () => {
-        stopTimer();
-        reject(new Error("Analysis timed out"));
-      };
-      const form = new FormData();
-      form.append("file", file, file.name);
-      xhr.send(form);
-    });
-  }
-
-  async function handleAnalyzeVideoClick() {
-    if (!state.videoFile) return;
-
-    const route = state.backend.uploadRoute || ENDPOINTS.videoUpload;
-    const button = $("analyzeVideoButton");
-    button.disabled = true;
-
-    // Ensure old saved results cannot appear while running analysis on the new video.
-    state.video = null;
-    state.videoCreatedAt = null;
-    state.videoAnalysisId = null;
-    persistState();
-    renderVideo(null);
-
-    $("uploadProgress")?.classList.remove("hidden");
-    setProgress(0, "Preparing upload…");
-    showMessage(`Uploading "${state.videoFile.name}" and running YOLO detection…`, "videoMessage");
-
+    showBanner("trafficStatusBanner", "Querying TomTom live speed & history…");
     try {
-      const result = await uploadVideoToRoute(state.videoFile, route);
-      if (!result || !result.analysis) {
-        throw new Error("Backend did not return an analysis payload for the uploaded video.");
-      }
-      state.video = result.analysis;
-      state.videoCreatedAt = result.created_at || new Date().toISOString();
-      state.videoAnalysisId = result.analysis_id ?? null;
-      persistState();
-      renderVideo(result);
-      setProgress(100, "YOLO analysis completed");
-      const idLabel = state.videoAnalysisId != null ? ` (Analysis #${state.videoAnalysisId})` : "";
-      showMessage(
-        `YOLO analysis completed for "${result.analysis.video_name || state.videoFile.name}"${idLabel}.`,
-        "videoMessage"
+      const body = JSON.stringify({ latitude: state.location.lat, longitude: state.location.lon });
+      const headers = { "Content-Type": "application/json" };
+      const data = await fetchJson(apiUrl(ENDPOINTS.traffic), { method: "POST", headers, body }, REQUEST_TIMEOUT_MS);
+      state.traffic = { ...data, fetched_at: new Date().toISOString() };
+
+      setText("mapCurrentSpeed", `${fmt(data.current_speed, 0)} km/h`);
+      setText("mapFreeFlowSpeed", `${fmt(data.free_flow_speed, 0)} km/h`);
+      setText("mapSpeedRatio", `${fmt((data.speed_ratio || 0) * 100, 0)}%`);
+      setText("mapSourceLabel", data.source || "TomTom Traffic Flow");
+      setText("mapCongestionBadge", data.congestion || "—");
+      showBanner(
+        "mapTrafficInsight",
+        `Current speed is ${fmt(data.current_speed, 0)} km/h vs ${fmt(data.free_flow_speed, 0)} km/h free-flow (${data.congestion}).`
       );
-    } catch (err) {
-      setProgress(0, "Analysis failed");
-      showMessage(`Video analysis failed: ${err.message}. Old saved results were not loaded.`, "videoMessage");
-    } finally {
-      button.disabled = false;
-    }
-  }
+      showBanner("trafficStatusBanner", "");
 
-  function hideAnnotatedPlayer() {
-    showingOriginalPreview = false;
-    $("annotatedPlayerWrap")?.classList.add("hidden");
-    const ann = $("annotatedVideo");
-    if (ann) {
-      ann.pause();
-      delete ann.dataset.baseUrl;
-      ann.removeAttribute("src");
-      ann.load();
-    }
-    const toggleBtn = $("toggleSourceVideo");
-    if (toggleBtn) toggleBtn.textContent = "View original";
-  }
-
-  function updateAnnotatedVideoPlayer(annotatedPath) {
-    const wrap = $("annotatedPlayerWrap");
-    const ann = $("annotatedVideo");
-    const rawPreview = $("videoPreview");
-    const toggleBtn = $("toggleSourceVideo");
-
-    if (!annotatedPath || !wrap || !ann) {
-      hideAnnotatedPlayer();
-      return;
-    }
-
-    showingOriginalPreview = false;
-    wrap.classList.remove("hidden");
-    if (rawPreview) {
-      rawPreview.pause();
-      rawPreview.classList.add("hidden");
-    }
-    if (toggleBtn) {
-      toggleBtn.classList.toggle("hidden", !state.videoPreviewUrl);
-      toggleBtn.textContent = "View original";
-    }
-
-    const fullUrl = `${apiUrl(annotatedPath)}?t=${Date.now()}`;
-    if (ann.dataset.baseUrl !== annotatedPath) {
-      ann.dataset.baseUrl = annotatedPath;
-      ann.src = fullUrl;
-      ann.load();
-    }
-  }
-
-  function updateVehicleTimelineChart(timeline) {
-    const emptyEl = $("vehicleTimelineEmpty");
-    const rows = Array.isArray(timeline) ? timeline : [];
-    if (!rows.length || !window.Chart) {
-      emptyEl?.classList.remove("hidden");
-      return;
-    }
-
-    emptyEl?.classList.add("hidden");
-    const labels = rows.map((r) => `${Number(r.time_seconds ?? 0).toFixed(1)}s`);
-    const values = rows.map((r) => Number(r.count) || 0);
-
-    if (vehicleTimelineChart) {
-      vehicleTimelineChart.data.labels = labels;
-      vehicleTimelineChart.data.datasets[0].data = values;
-      vehicleTimelineChart.update("none");
-      return;
-    }
-
-    const canvas = $("vehicleTimelineChart");
-    if (!canvas) return;
-    vehicleTimelineChart = new Chart(canvas, {
-      type: "line",
-      data: {
-        labels,
-        datasets: [
-          {
-            label: "Vehicles in frame",
-            data: values,
-            borderColor: "#9b8cff",
-            backgroundColor: "#9b8cff22",
-            fill: true,
-            tension: 0.25,
-            pointRadius: 2
-          }
-        ]
-      },
-      options: baseChartOptions("Vehicles")
-    });
-  }
-
-  function renderClassCountList(classCounts, uniqueTotal) {
-    const listEl = $("classCountList");
-    const badge = $("uniqueCountBadge");
-    if (!classCounts) {
-      if (badge) badge.textContent = "Count: —";
-      if (listEl) {
-        listEl.replaceChildren();
-        listEl.classList.add("hidden");
+      const [histRes, fcRes] = await Promise.allSettled([
+        fetchJson(apiUrl(ENDPOINTS.history), { method: "POST", headers, body }),
+        fetchJson(apiUrl(ENDPOINTS.forecast), { method: "POST", headers, body })
+      ]);
+      if (histRes.status === "fulfilled") {
+        state.history = Array.isArray(histRes.value?.readings) ? histRes.value.readings : [];
       }
-      return;
-    }
-
-    const entries = Array.isArray(classCounts)
-      ? classCounts.map((x) => [String(x.class || x.name || "Unknown"), Number(x.count) || 0])
-      : Object.entries(classCounts).map(([k, v]) => [k, Number(v) || 0]);
-
-    const nonEmpty = entries
-      .filter(([, count]) => count > 0)
-      .sort((a, b) => b[1] - a[1]);
-
-    if (!nonEmpty.length) {
-      if (badge) badge.textContent = "Count: 0";
-      if (listEl) {
-        listEl.replaceChildren();
-        listEl.classList.add("hidden");
+      if (fcRes.status === "fulfilled") {
+        state.forecast = fcRes.value;
       }
-      return;
-    }
-
-    const total = uniqueTotal != null
-      ? Number(uniqueTotal)
-      : nonEmpty.reduce((sum, [, c]) => sum + c, 0);
-    if (badge) badge.textContent = `Count: ${fmt(total, 0)}`;
-
-    if (listEl) {
-      listEl.replaceChildren();
-      nonEmpty.forEach(([name, count]) => {
-        const row = document.createElement("div");
-        row.className = "class-count-row";
-        const label = document.createElement("span");
-        const clean = String(name).trim();
-        label.textContent = clean.charAt(0).toUpperCase() + clean.slice(1);
-        const val = document.createElement("b");
-        val.textContent = String(count);
-        row.append(label, val);
-        listEl.appendChild(row);
-      });
-      listEl.classList.remove("hidden");
-    }
-  }
-
-  function updateVehicleClassChart(classCounts) {
-    const emptyEl = $("vehicleChartEmpty");
-    if (!classCounts || !window.Chart) {
-      if (emptyEl) {
-        emptyEl.textContent = "Vehicle class breakdown unavailable";
-        emptyEl.classList.remove("hidden");
-      }
-      return;
-    }
-
-    const formatLabel = (raw) => {
-      const s = String(raw || "Unknown").trim();
-      return s ? s.charAt(0).toUpperCase() + s.slice(1) : "Unknown";
-    };
-
-    const entries = Array.isArray(classCounts)
-      ? classCounts.map((x) => [formatLabel(x.class || x.name), Number(x.count) || 0])
-      : Object.entries(classCounts).map(([k, v]) => [formatLabel(k), Number(v) || 0]);
-
-    const nonEmpty = entries.filter(([, count]) => count > 0);
-    if (!nonEmpty.length) {
-      if (emptyEl) {
-        emptyEl.textContent = "Vehicle class breakdown unavailable";
-        emptyEl.classList.remove("hidden");
-      }
-      return;
-    }
-
-    emptyEl?.classList.add("hidden");
-    const labels = nonEmpty.map((x) => x[0]);
-    const counts = nonEmpty.map((x) => x[1]);
-
-    if (vehicleChart) {
-      vehicleChart.data.labels = labels;
-      vehicleChart.data.datasets[0].data = counts;
-      vehicleChart.update("none");
-      return;
-    }
-
-    const canvas = $("vehicleChart");
-    if (!canvas) return;
-    vehicleChart = new Chart(canvas, {
-      type: "pie",
-      data: {
-        labels,
-        datasets: [
-          {
-            data: counts,
-            backgroundColor: ["#3678f6", "#36c5e8", "#9b8cff", "#f3b44c", "#39d6a0", "#e879a9"]
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        animation: false,
-        plugins: {
-          legend: {
-            position: "bottom",
-            labels: { color: "#9bb2ce", font: { size: 10 } }
-          }
-        }
-      }
-    });
-  }
-
-  function renderVideo(responseOrAnalysis, createdAtOverride = null, analysisIdOverride = null) {
-    const a =
-      responseOrAnalysis && responseOrAnalysis.analysis
-        ? responseOrAnalysis.analysis
-        : responseOrAnalysis || null;
-    const createdAt = responseOrAnalysis?.created_at || createdAtOverride || state.videoCreatedAt;
-    const analysisId = responseOrAnalysis?.analysis_id ?? analysisIdOverride ?? state.videoAnalysisId;
-
-    updateVehicleVolumeNote();
-
-    if (!a) {
-      setText("videoMeta", "Upload a road video and click Upload & Analyze Video to run YOLO.");
-      setText("framesProcessed", "—");
-      setText("totalDetectionsLabel", "Unique vehicles");
-      setText("totalDetections", "—");
-      setText("roadSegments", "—");
-      const roadEl = $("roadResults");
-      if (roadEl) {
-        roadEl.innerHTML = '<div class="empty-state">No analysis run for the current video yet.</div>';
-      }
-      hideAnnotatedPlayer();
-      updateVehicleTimelineChart(null);
-      renderClassCountList(null, null);
-      updateVehicleClassChart(null);
-      setText("reportVideoStatus", "Not analyzed yet");
+      persistState();
+      renderTrafficPages();
+      renderRoadTrafficConditions();
       renderOverview();
-      return;
+    } catch (err) {
+      showBanner("trafficStatusBanner", `Traffic request failed: ${err.message}`, "error");
     }
+  }
 
-    const roads = Array.isArray(a.roads) ? a.roads : [];
-    const isSingleEstimate =
-      a.road_segmentation_available === false || a.scene_mode === "single_road_estimate";
-    const clipName = a.video_name || "processed video";
-    const idStr = analysisId != null ? ` • #${analysisId}` : "";
-    const savedStr = createdAt ? ` • ${formatTimestamp(createdAt)}` : "";
-    const confStr =
-      a.confidence_threshold != null ? ` • conf ≥ ${Number(a.confidence_threshold).toFixed(2)}` : "";
-    const cycleInfo =
-      a.cycle_seconds != null ? ` • Signal sim: ${a.cycle_seconds}s cycle / ${a.clearance_seconds ?? 0}s clearance` : "";
-    setText("videoMeta", `${clipName} (${a.source || "processed_video"}${idStr})${savedStr}${confStr}${cycleInfo}`);
-
-    setText("framesProcessed", a.frames_processed ?? "—");
-
-    const uniqueTotal = a.unique_vehicles;
-    const explicitTotal = a.total_detections ?? a.vehicle_count;
-    if (uniqueTotal != null && Number.isFinite(Number(uniqueTotal))) {
-      setText("totalDetectionsLabel", "Unique vehicles");
-      setText("totalDetections", fmt(uniqueTotal, 0));
-    } else if (explicitTotal != null && Number.isFinite(Number(explicitTotal))) {
-      setText("totalDetectionsLabel", "Video detections");
-      setText("totalDetections", fmt(explicitTotal, 0));
-    } else if (roads.length) {
-      const avgSum = roads.reduce((sum, r) => sum + (Number(r.average_count) || 0), 0);
-      setText("totalDetectionsLabel", "Avg vehicles / frame");
-      setText("totalDetections", fmt(avgSum, 2));
-    } else {
-      setText("totalDetectionsLabel", "Unique vehicles");
-      setText("totalDetections", "—");
-    }
-
-    setText(
-      "roadSegments",
-      roads.length ? (isSingleEstimate ? `${roads.length} (estimate)` : String(roads.length)) : "—"
-    );
-
-    const roadResults = $("roadResults");
-    if (roadResults) {
-      roadResults.replaceChildren();
-      if (!roads.length) {
-        const empty = document.createElement("div");
-        empty.className = "empty-state";
-        empty.textContent = "No road density details were returned.";
-        roadResults.appendChild(empty);
+  function renderTrafficPages() {
+    const t = state.traffic;
+    // Speed Comparison Bar Chart
+    if (t && $("speedChart") && window.Chart) {
+      $("speedChartEmpty")?.classList.add("hidden");
+      const vals = [Number(t.current_speed) || 0, Number(t.free_flow_speed) || 0];
+      if (charts.speed) {
+        charts.speed.data.datasets[0].data = vals;
+        charts.speed.update("none");
       } else {
-        roads.forEach((road) => {
-          const card = document.createElement("div");
-          card.className = "road-card";
-
-          const left = document.createElement("b");
-          left.textContent = road.road || "Road segment";
-
-          const right = document.createElement("b");
-          right.textContent = road.density || "Density unavailable";
-
-          const detail = document.createElement("span");
-          const estimateNote = isSingleEstimate
-            ? "Single-scene estimate (no multi-road segmentation) • "
-            : "";
-          detail.textContent = `${estimateNote}Average: ${road.average_count ?? "—"} vehicles/frame • Peak: ${road.max_count ?? "—"} • Estimated green: ${road.green_seconds ?? "—"} sec`;
-
-          card.append(left, right, detail);
-          roadResults.appendChild(card);
+        charts.speed = new Chart($("speedChart"), {
+          type: "bar",
+          data: {
+            labels: ["Current Speed", "Free-Flow Speed"],
+            datasets: [{ label: "km/h", data: vals, backgroundColor: ["#168BFF", "#00D9FF"], borderRadius: 10, maxBarThickness: 64 }]
+          },
+          options: baseAxisOptions("km/h")
         });
       }
     }
 
-    const annotatedPath =
-      responseOrAnalysis?.annotated_video_url ||
-      a.annotated_video_url ||
-      (analysisId != null && a.annotated_video_ready ? `/api/vehicle-analysis/video/${analysisId}` : null);
-    updateAnnotatedVideoPlayer(annotatedPath);
-    updateVehicleTimelineChart(a.frame_timeline);
+    // History Line Chart & Saved Readings Table
+    setText("historyCountTag", `${state.history.length} reading${state.history.length === 1 ? "" : "s"}`);
+    if (state.history.length && $("historyChart") && window.Chart) {
+      $("historyChartEmpty")?.classList.add("hidden");
+      const recent = state.history.slice(-25);
+      const labels = recent.map((r) => formatTime(r.recorded_at));
+      const vals = recent.map((r) => Number(r.current_speed) || 0);
+      if (charts.history) {
+        charts.history.data.labels = labels;
+        charts.history.data.datasets[0].data = vals;
+        charts.history.update("none");
+      } else {
+        charts.history = new Chart($("historyChart"), {
+          type: "line",
+          data: {
+            labels,
+            datasets: [{ label: "Speed (km/h)", data: vals, borderColor: "#00D9FF", backgroundColor: "rgba(0,217,255,0.18)", fill: true, tension: 0.3 }]
+          },
+          options: baseAxisOptions("km/h")
+        });
+      }
+    }
 
-    const classCounts =
-      a.unique_class_counts || a.class_counts || a.vehicle_class_counts || a.counts_by_class || null;
-    renderClassCountList(classCounts, uniqueTotal);
-    updateVehicleClassChart(classCounts);
-    setText("reportVideoStatus", `Loaded (${clipName})`);
-    renderOverview();
+    const histTable = $("analyticsHistoryTable");
+    if (histTable) {
+      histTable.replaceChildren();
+      if (!state.history.length) {
+        histTable.innerHTML = `<tr><td colspan="4" style="color: var(--text-secondary);">Query a road on Live Traffic to load historical readings.</td></tr>`;
+      } else {
+        [...state.history].reverse().slice(0, 12).forEach((row) => {
+          const tr = document.createElement("tr");
+          const cong = String(row.congestion || "Unavailable");
+          const tone = cong === "High" ? "danger" : cong === "Moderate" ? "warn" : "live";
+          const ts = row.recorded_at ? new Date(row.recorded_at).toLocaleString() : "Unavailable";
+          tr.innerHTML = `<td>${escapeHtml(ts)}</td>
+            <td>${fmt(row.current_speed, 1)} km/h</td>
+            <td>${fmt(row.free_flow_speed, 1)} km/h</td>
+            <td><span class="pill-tag ${tone}">${escapeHtml(cong)}</span></td>`;
+          histTable.appendChild(tr);
+        });
+      }
+    }
+
+    // Forecast
+    const fc = state.forecast;
+    const fcBody = $("forecastBody");
+    if (fc && fcBody) {
+      if (fc.status === "success" && Array.isArray(fc.forecast) && fc.forecast.length) {
+        setText("forecastStatusTag", `${fc.readings_used || 3} readings`);
+        fcBody.replaceChildren();
+        fc.forecast.forEach((pt) => {
+          const card = document.createElement("div");
+          card.className = "road-item";
+          card.innerHTML = `<div><small style="color:var(--text-secondary);">In ${pt.minutes_ahead} minutes</small><div style="font-size:20px;font-weight:700;">${fmt(pt.predicted_speed, 1)} km/h</div></div>
+            <span class="pill-tag ${pt.predicted_congestion === "High" ? "danger" : pt.predicted_congestion === "Moderate" ? "warn" : "live"}">${escapeHtml(pt.predicted_congestion)}</span>`;
+          fcBody.appendChild(card);
+        });
+        if ($("forecastChart") && window.Chart) {
+          $("forecastChartEmpty")?.classList.add("hidden");
+          const fLabels = ["Now", ...fc.forecast.map((p) => `+${p.minutes_ahead}m`)];
+          const fVals = [Number(fc.current_speed) || 0, ...fc.forecast.map((p) => Number(p.predicted_speed) || 0)];
+          if (charts.forecast) {
+            charts.forecast.data.labels = fLabels;
+            charts.forecast.data.datasets[0].data = fVals;
+            charts.forecast.update("none");
+          } else {
+            charts.forecast = new Chart($("forecastChart"), {
+              type: "line",
+              data: {
+                labels: fLabels,
+                datasets: [{ label: "Projected Speed (km/h)", data: fVals, borderColor: "#00D9FF", backgroundColor: "rgba(0,217,255,0.2)", fill: true, tension: 0.3 }]
+              },
+              options: baseAxisOptions("km/h")
+            });
+          }
+        }
+      } else {
+        setText("forecastStatusTag", `${fc.readings_available ?? 0}/${fc.required_readings ?? 3} readings`);
+        fcBody.innerHTML = `<div class="banner">${escapeHtml(fc.message || "Collect at least 3 traffic readings for forecast.")}</div>`;
+      }
+    }
   }
 
-  async function loadLatestVideo() {
+  function isValidHttpUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return false;
     try {
-      const data = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.latestVideo), { cache: "no-store" }, 10000);
-      if (!data.available) {
-        state.video = null;
-        state.videoCreatedAt = null;
-        state.videoAnalysisId = null;
+      const parsed = new URL(rawUrl.trim());
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  function formatLastCameraSnapshotHtml(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") return "";
+    const cams = (Array.isArray(snapshot.cameras) ? snapshot.cameras : []).filter(
+      (cam) => cam && Number.isFinite(Number(cam.latitude)) && Number.isFinite(Number(cam.longitude)) && isValidHttpUrl(cam.camera_url)
+    );
+    const locTitle = snapshot.locationName
+      ? snapshot.locationName
+      : snapshot.latitude != null && snapshot.longitude != null
+        ? `${Number(snapshot.latitude).toFixed(4)}, ${Number(snapshot.longitude).toFixed(4)}`
+        : "Previous Location";
+    const tsLabel = snapshot.checkedAt
+      ? new Date(snapshot.checkedAt).toLocaleString()
+      : snapshot.checked_at
+        ? new Date(snapshot.checked_at).toLocaleString()
+        : "Timestamp unavailable";
+    const ep = snapshot.overpassEndpoint || snapshot.overpass_endpoint || "OpenStreetMap Overpass";
+
+    const rowsHtml = cams.length
+      ? cams
+          .map(
+            (cam) => `<div class="road-item"><div><b>${escapeHtml(cam.name)}</b><div style="font-size:12px;color:var(--text-secondary);">Source: ${escapeHtml(cam.source || "OpenStreetMap")} • Coordinates: ${Number(cam.latitude).toFixed(4)}, ${Number(cam.longitude).toFixed(4)}</div></div>
+              <a class="btn btn-secondary btn-sm" href="${escapeHtml(cam.camera_url)}" target="_blank" rel="noopener noreferrer">Open Public Webcam ↗</a></div>`
+          )
+          .join("")
+      : `<div class="banner" style="margin:0;">0 verified public webcams were found in OpenStreetMap at this location during that search.</div>`;
+
+    return `<div class="road-item" style="flex-direction:column;align-items:stretch;gap:10px;border-color:rgba(0,217,255,0.28);">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+        <div>
+          <b>Last Successful Search (Cached — Not Live)</b>
+          <div style="font-size:12px;color:var(--text-secondary);">Location: <b>${escapeHtml(locTitle)}</b> • Checked: ${escapeHtml(tsLabel)} • Mirror: ${escapeHtml(ep)}</div>
+        </div>
+        <span class="pill-tag">${cams.length} camera${cams.length === 1 ? "" : "s"}</span>
+      </div>
+      ${rowsHtml}
+    </div>`;
+  }
+
+  let cameraSearchInFlight = false;
+
+  function renderCamerasView(statusHtml = null) {
+    const locEl = $("camerasSelectedLocation");
+    const countBadge = $("camerasCountBadge");
+    const listEl = $("camerasListContainer");
+    const verifiedCameras = (Array.isArray(state.cameras) ? state.cameras : []).filter(
+      (cam) => cam && Number.isFinite(Number(cam.latitude)) && Number.isFinite(Number(cam.longitude)) && isValidHttpUrl(cam.camera_url)
+    );
+    if (locEl) {
+      locEl.textContent = state.location
+        ? `${state.location.name} (${Number(state.location.lat).toFixed(4)}, ${Number(state.location.lon).toFixed(4)})`
+        : "None selected yet — choose a location on Live Traffic first";
+    }
+    if (countBadge) {
+      countBadge.textContent = `${verifiedCameras.length} camera${verifiedCameras.length === 1 ? "" : "s"}`;
+      countBadge.className = verifiedCameras.length ? "pill-tag live" : "pill-tag";
+    }
+    if (!listEl) return;
+    if (statusHtml) {
+      listEl.innerHTML = statusHtml;
+      return;
+    }
+    listEl.replaceChildren();
+    if (!state.location) {
+      listEl.innerHTML = `<div class="banner"><b>Step 1 Required: Select a Location</b><br>Open <b>Live Traffic</b>, click any road or search an Andhra Pradesh city, then return here and click <b>Search Nearby Cameras</b>.
+        <div style="margin-top:10px;"><button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Open Live Traffic Map →</button></div></div>${formatLastCameraSnapshotHtml(state.lastCameraSearch)}`;
+      return;
+    }
+    if (!verifiedCameras.length) {
+      listEl.innerHTML = `<div class="banner">No cameras loaded yet for <b>${escapeHtml(state.location.name.split(",")[0])}</b>. Click <b>Search Nearby Cameras</b> above to query public OpenStreetMap webcams within 5 km.</div>${formatLastCameraSnapshotHtml(state.lastCameraSearch)}`;
+      return;
+    }
+    verifiedCameras.forEach((cam) => {
+      const item = document.createElement("div");
+      item.className = "road-item";
+      item.innerHTML = `<div><b>${escapeHtml(cam.name)}</b><div style="font-size:12px;color:var(--text-secondary);">Source: ${escapeHtml(cam.source || "OpenStreetMap")} • Coordinates: ${Number(cam.latitude).toFixed(4)}, ${Number(cam.longitude).toFixed(4)}</div></div>
+        <a class="btn btn-secondary btn-sm" href="${escapeHtml(cam.camera_url)}" target="_blank" rel="noopener noreferrer">Open Public Webcam ↗</a>`;
+      listEl.appendChild(item);
+    });
+  }
+
+  async function scanNearbyCameras() {
+    if (!state.location) {
+      showBanner("locationMessage", "Select a location on Live Traffic before scanning cameras.", "warn");
+      renderCamerasView(`<div class="banner warn"><b>No Location Selected Yet</b><br>Please select a city or junction on the <b>Live Traffic</b> map first so we know where to search within a 5 km radius.
+        <div style="margin-top:10px;"><button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Go to Live Traffic Map →</button></div></div>${formatLastCameraSnapshotHtml(state.lastCameraSearch)}`);
+      return;
+    }
+    if (cameraSearchInFlight) return;
+    cameraSearchInFlight = true;
+    const scanBtn = $("scanCamerasBtn");
+    if (scanBtn) {
+      scanBtn.disabled = true;
+      scanBtn.textContent = "Searching…";
+    }
+    renderCamerasView(`<div class="banner">Searching public OpenStreetMap Overpass mirrors for webcams within 5 km of <b>${escapeHtml(state.location.name.split(",")[0])}</b>… (Dashboard remains interactive while checking mirrors)</div>`);
+    try {
+      const url = `${apiUrl(ENDPOINTS.camerasNearby)}?latitude=${state.location.lat}&longitude=${state.location.lon}&radius=5000`;
+      const data = await fetchJson(url, {}, 40000);
+      const rawCams = Array.isArray(data.cameras) ? data.cameras : [];
+      const verified = rawCams.filter(
+        (cam) => cam && Number.isFinite(Number(cam.latitude)) && Number.isFinite(Number(cam.longitude)) && isValidHttpUrl(cam.camera_url)
+      );
+
+      if (data.status === "unavailable") {
+        state.cameras = [];
         persistState();
-        renderVideo(null);
-        showMessage(data.message || "No saved video analysis exists in the database yet.", "videoMessage");
+        const fallbackSnapshot = state.lastCameraSearch || data.last_successful_search || null;
+        const retrySec = data.retry_after_seconds != null ? Number(data.retry_after_seconds) : 30;
+        renderCamerasView(`<div class="banner error">
+          <b>Overpass API Temporarily Unavailable</b><br>
+          ${escapeHtml(data.message || "Public OpenStreetMap Overpass mirrors did not respond.")} Mirrors in exponential backoff cooldown to prevent rate-limiting (~${retrySec}s).
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" data-retry-cameras="true">↻ Retry Search</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Change Location</button>
+          </div>
+        </div>${formatLastCameraSnapshotHtml(fallbackSnapshot)}`);
+      } else {
+        state.cameras = verified;
+        state.lastCameraSearch = {
+          locationName: `${state.location.name} (${Number(state.location.lat).toFixed(4)}, ${Number(state.location.lon).toFixed(4)})`,
+          latitude: Number(state.location.lat),
+          longitude: Number(state.location.lon),
+          cameras: verified,
+          overpassEndpoint: data.overpass_endpoint || "OpenStreetMap Overpass",
+          checkedAt: data.checked_at || new Date().toISOString()
+        };
+        persistState();
+        if (cameraMarkersLayer && window.L) {
+          cameraMarkersLayer.clearLayers();
+          const camIcon = L.divIcon({ className: "camera-pin", iconSize: [13, 13], iconAnchor: [6, 6] });
+          state.cameras.forEach((cam) => {
+            L.marker([cam.latitude, cam.longitude], { icon: camIcon })
+              .bindPopup(`<b>${escapeHtml(cam.name)}</b><br><a href="${escapeHtml(cam.camera_url)}" target="_blank" rel="noopener noreferrer">Open public webcam</a>`)
+              .addTo(cameraMarkersLayer);
+          });
+        }
+        if (!state.cameras.length) {
+          renderCamerasView(`<div class="banner warn"><b>0 Public Webcams Found in OpenStreetMap</b><br>${escapeHtml(data.message || "No verified public OpenStreetMap webcam entries exist within 5 km of this location.")}${data.overpass_endpoint ? ` (Checked live via <code>${escapeHtml(data.overpass_endpoint)}</code>)` : ""}
+            <div style="margin-top:10px;"><button type="button" class="btn btn-secondary btn-sm" data-retry-cameras="true">↻ Re-check Mirrors</button></div></div>`);
+        } else {
+          renderCamerasView();
+        }
+      }
+      renderOverview();
+    } catch (err) {
+      state.cameras = [];
+      persistState();
+      renderCamerasView(`<div class="banner error"><b>Network or Backend Error</b><br>Could not reach <code>/api/cameras/nearby</code> (${escapeHtml(err.message)}).
+        <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" data-retry-cameras="true">↻ Retry Search</button></div>
+      </div>${formatLastCameraSnapshotHtml(state.lastCameraSearch)}`);
+      renderOverview();
+    } finally {
+      cameraSearchInFlight = false;
+      if (scanBtn) {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "↻ Search Nearby Cameras";
+      }
+    }
+  }
+
+  /* ---------- YOLO Video Detection ---------- */
+
+  function renderVideoAnalysis(payloadWrap) {
+    const a = payloadWrap?.analysis || payloadWrap;
+    if (!a) return;
+    const confirmedUnique = a.unique_confirmed_vehicles ?? a.unique_vehicles;
+    const passedCount = a.unique_vehicles_passed;
+    const dirs = a.direction_counts || null;
+    const inboundVal = dirs && dirs.inbound != null ? dirs.inbound : null;
+    const outboundVal = dirs && dirs.outbound != null ? dirs.outbound : null;
+    const nmsLabel = a.agnostic_nms === true ? "Agnostic NMS" : a.agnostic_nms === false ? "Class-aware NMS" : "NMS";
+    const metaParts = [
+      a.video_name || "clip",
+      `${a.frames_processed ?? 0} frames${a.frame_stride ? ` (stride ${a.frame_stride})` : ""}`,
+      a.confidence_threshold != null ? `conf ≥ ${a.confidence_threshold}` : null,
+      a.iou_threshold != null ? `IoU ${a.iou_threshold}` : null,
+      nmsLabel,
+    ].filter(Boolean);
+    setText("videoMeta", metaParts.join(" • "));
+    setText("modelVersionBadge", `Model: ${a.model_filename || a.model_version || "vehicle_detection_best.pt"}`);
+    setText("uniqueCountBadge", passedCount != null ? `Passed: ${passedCount}` : `Unique: ${confirmedUnique ?? "—"}`);
+
+    setText("currentVisibleCount", String(a.current_visible_vehicles ?? "—"));
+    setText("peakVisibleBadge", a.peak_visible_vehicles != null ? `Peak: ${a.peak_visible_vehicles} • Avg: ${a.average_visible_vehicles ?? "—"}` : "Peak: —");
+    setText("confirmedActiveTracks", String(a.confirmed_active_tracks ?? "—"));
+    setText("passedVehiclesCount", String(passedCount ?? "—"));
+    setText("directionSummaryBadge", inboundVal != null && outboundVal != null ? `In: ${inboundVal} • Out: ${outboundVal}` : "Line Crossing");
+    setText("totalDetections", String(confirmedUnique ?? "—"));
+    setText("incomingCount", String(inboundVal ?? "—"));
+    setText("outgoingCount", String(outboundVal ?? "—"));
+    setText("rawDetectionsCount", String(a.total_detections ?? "—"));
+    setText("duplicatesFilteredCount", a.duplicate_boxes_suppressed != null ? `Dup suppressed: ${a.duplicate_boxes_suppressed}` : "Dup suppressed: —");
+    setText("framesProcessed", String(a.frames_processed ?? "—"));
+    setText("trackingFilterBadge", a.unconfirmed_filtered != null ? `Noise filtered: ${a.unconfirmed_filtered}` : "Noise filtered: —");
+
+    const annPath = payloadWrap?.annotated_video_url || a.annotated_video_url || (state.videoAnalysisId != null && a.annotated_video_ready ? `/api/vehicle-analysis/video/${state.videoAnalysisId}` : null);
+    if (annPath && $("annotatedVideo") && $("annotatedPlayerWrap")) {
+      $("annotatedPlayerWrap").classList.remove("hidden");
+      $("videoPreview")?.classList.add("hidden");
+      $("annotatedVideo").src = `${apiUrl(annPath)}?t=${Date.now()}`;
+    }
+
+    // Timeline Chart
+    const tl = Array.isArray(a.frame_timeline) ? a.frame_timeline : [];
+    if (tl.length && $("vehicleTimelineChart") && window.Chart) {
+      $("vehicleTimelineEmpty")?.classList.add("hidden");
+      const labels = tl.map((p) => `${Number(p.time_seconds ?? 0).toFixed(1)}s`);
+      const vals = tl.map((p) => Number(p.count) || 0);
+      if (charts.vehicleTimeline) {
+        charts.vehicleTimeline.data.labels = labels;
+        charts.vehicleTimeline.data.datasets[0].data = vals;
+        charts.vehicleTimeline.update("none");
+      } else {
+        charts.vehicleTimeline = new Chart($("vehicleTimelineChart"), {
+          type: "line",
+          data: { labels, datasets: [{ label: "Vehicles in Frame", data: vals, borderColor: "#00D4FF", backgroundColor: "rgba(0,212,255,0.16)", fill: true, tension: 0.25 }] },
+          options: baseAxisOptions("Vehicles")
+        });
+      }
+    }
+
+    // Class Breakdown Bar/Donut Chart
+    const cc = a.unique_class_counts || a.class_counts || null;
+    const entries = cc ? Object.entries(cc).filter(([, c]) => Number(c) > 0) : [];
+    if (entries.length && $("vehicleChart") && window.Chart) {
+      $("vehicleChartEmpty")?.classList.add("hidden");
+      const cLabels = entries.map(([k]) => k.charAt(0).toUpperCase() + k.slice(1));
+      const cVals = entries.map(([, v]) => Number(v));
+      const cColors = entries.map(([k]) => CLASS_COLORS[k.toLowerCase()] || "#168BFF");
+      if (charts.vehicleClass) {
+        charts.vehicleClass.data.labels = cLabels;
+        charts.vehicleClass.data.datasets[0].data = cVals;
+        charts.vehicleClass.data.datasets[0].backgroundColor = cColors;
+        charts.vehicleClass.update("none");
+      } else {
+        charts.vehicleClass = new Chart($("vehicleChart"), {
+          type: "bar",
+          data: { labels: cLabels, datasets: [{ label: "Count", data: cVals, backgroundColor: cColors, borderRadius: 8 }] },
+          options: baseAxisOptions("Vehicles")
+        });
+      }
+    }
+
+    const breakdownEl = $("vehicleClassBreakdownList");
+    if (breakdownEl) {
+      breakdownEl.replaceChildren();
+      const supportedClasses = ["car", "motorcycle", "bus", "truck", "bicycle"];
+      supportedClasses.forEach((clsKey) => {
+        const countVal = cc && cc[clsKey] != null ? Number(cc[clsKey]) : cc ? 0 : null;
+        const item = document.createElement("div");
+        item.className = "road-item";
+        const label = clsKey.charAt(0).toUpperCase() + clsKey.slice(1);
+        item.innerHTML = `<span>${escapeHtml(label)}</span><strong>${countVal != null ? countVal : "Unavailable"}</strong>`;
+        breakdownEl.appendChild(item);
+      });
+    }
+
+    // Render separated Road Traffic Conditions and Smart Signal Timing tabs
+    renderRoadTrafficConditions();
+    renderSmartSignalTiming();
+  }
+
+  function renderRoadTrafficConditions() {
+    const t = state.traffic;
+    const loc = state.location;
+    const ratio = t?.speed_ratio != null
+      ? Number(t.speed_ratio)
+      : Number(t?.free_flow_speed) > 0
+        ? Number(t.current_speed) / Number(t.free_flow_speed)
+        : NaN;
+
+    setText("roadCurrentSpeed", t?.current_speed != null ? `${fmt(t.current_speed, 0)} km/h` : "—");
+    setText("roadFreeFlowSpeed", t?.free_flow_speed != null ? `${fmt(t.free_flow_speed, 0)} km/h` : "—");
+    setText("roadSpeedRatio", Number.isFinite(ratio) ? `${fmt(ratio * 100, 0)}%` : "—");
+    setText("roadCongestionVal", t?.congestion || "—");
+    setText("roadCongestionSource", t?.source || "TomTom API");
+
+    const tomBadge = $("roadTomTomBadge");
+    if (tomBadge) {
+      tomBadge.textContent = t ? "Live TomTom Data" : "Awaiting Query";
+      tomBadge.className = t ? "pill-tag live" : "pill-tag";
+    }
+
+    const tomEl = $("roadTomTomContainer");
+    if (tomEl) {
+      tomEl.replaceChildren();
+      if (t && loc) {
+        const cong = String(t.congestion || "Unavailable");
+        const tone = cong === "High" ? "danger" : cong === "Moderate" ? "warn" : "live";
+        const ratioPct = Number.isFinite(ratio) ? `${fmt(ratio * 100, 0)}%` : "Unavailable";
+        const item = document.createElement("div");
+        item.className = "road-item";
+        item.innerHTML = `<div><b>${escapeHtml(loc.name)}</b><div style="font-size:12px;color:var(--text-secondary);">Current ${fmt(t.current_speed, 0)} km/h vs ${fmt(t.free_flow_speed, 0)} km/h reference speed • Speed Ratio ${ratioPct}</div></div>
+          <span class="pill-tag ${tone}">${escapeHtml(cong)} Congestion</span>`;
+        tomEl.appendChild(item);
+      } else {
+        tomEl.innerHTML = `<div class="banner"><b>No Live Road Selected</b><br>Choose any road or city on the Live Traffic map to fetch real-time TomTom speed, reference speed, and congestion level.
+          <div style="margin-top:10px;"><button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Select Road on Live Traffic →</button></div></div>`;
+      }
+    }
+
+    const a = state.video;
+    const roads = Array.isArray(a?.roads) ? a.roads : [];
+    const riEl = $("roadInsightsList");
+    const vidBadge = $("roadVideoBadge");
+    if (vidBadge) {
+      vidBadge.textContent = roads.length ? "Offline Video Estimate" : "No Video Analyzed";
+      vidBadge.className = roads.length ? "pill-tag warn" : "pill-tag";
+    }
+    if (riEl) {
+      riEl.replaceChildren();
+      if (roads.length) {
+        roads.forEach((r) => {
+          const item = document.createElement("div");
+          item.className = "road-item";
+          const note = a?.road_segmentation_available === false
+            ? "Offline single-scene video estimate (not live TomTom sensor data)"
+            : "Offline multi-zone video estimate";
+          item.innerHTML = `<div><b>${escapeHtml(r.road)}</b><div style="font-size:12px;color:var(--text-secondary);">Clip: ${escapeHtml(a?.video_name || "video")} • Avg ${r.average_count} vehicles/frame • Peak ${r.max_count} • ${note}</div></div>
+            <span class="pill-tag ${r.density === "HIGH" ? "danger" : r.density === "MODERATE" ? "warn" : "live"}">${escapeHtml(r.density)}</span>`;
+          riEl.appendChild(item);
+        });
+      } else {
+        riEl.innerHTML = `<div class="banner"><b>No Video Density Estimate Loaded</b><br>Upload a traffic clip in <b>Vehicle Detection</b> to compare video-derived vehicle density against live TomTom speeds.
+          <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" data-goto-view="vehicle-detection">Open Vehicle Detection →</button></div></div>`;
+      }
+    }
+  }
+
+  function renderSmartSignalTiming() {
+    const a = state.video;
+    const roads = Array.isArray(a?.roads) ? a.roads : [];
+    const primary = roads[0] || null;
+
+    setText("signalGreenVal", primary?.green_seconds != null ? `${primary.green_seconds}s` : "—");
+    setText("signalGreenNote", primary ? "Simulated allocation" : "Awaiting YOLO video");
+    setText("signalCycleVal", a?.cycle_seconds != null ? `${a.cycle_seconds}s` : "—");
+    setText("signalClearanceVal", a?.clearance_seconds != null ? `${a.clearance_seconds}s` : "—");
+    setText("signalDensityVal", primary?.density || "—");
+    setText("signalDensityNote", primary ? `Avg ${primary.average_count} • Peak ${primary.max_count}` : "From YOLO count");
+
+    const soEl = $("signalOptimizerBody");
+    if (!soEl) return;
+    soEl.replaceChildren();
+    if (roads.length) {
+      roads.forEach((r) => {
+        const item = document.createElement("div");
+        item.className = "road-item";
+        item.innerHTML = `<div><b>${escapeHtml(r.road)} (Simulated Plan)</b><div style="font-size:12px;color:var(--text-secondary);">Avg ${r.average_count} vehicles/frame • Peak ${r.max_count} • Total Cycle ${a?.cycle_seconds ?? 90}s • Clearance ${a?.clearance_seconds ?? 15}s • Density ${escapeHtml(r.density)}</div></div>
+          <span class="pill-tag live">Recommended Green: ${r.green_seconds}s</span>`;
+        soEl.appendChild(item);
+      });
+    } else {
+      soEl.innerHTML = `<div class="banner"><b>How Smart Signal Timing Works</b><br>Upload or load a road video in <b>Vehicle Detection</b>. Using the detected average vehicles and traffic density, TRAFFIQ-AI estimates a recommended green-light duration inside a 90s signal cycle.
+        <div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" data-goto-view="vehicle-detection">Upload Road Video →</button></div></div>`;
+    }
+  }
+
+  async function loadLatestVideo(silent = false) {
+    try {
+      const data = await fetchJson(apiUrl(ENDPOINTS.latestVideo), { cache: "no-store" }, 45000);
+      if (!data.available) {
+        if (!silent) showBanner("videoMessage", data.message || "No saved video analysis yet.", "warn");
         return;
       }
       state.video = data.analysis;
       state.videoCreatedAt = data.created_at || null;
       state.videoAnalysisId = data.analysis_id ?? null;
       persistState();
-      renderVideo(data);
-      const idStr = state.videoAnalysisId != null ? ` #${state.videoAnalysisId}` : "";
-      showMessage(
-        `Loaded saved analysis${idStr} (${data.analysis?.video_name || "unknown"}).`,
-        "videoMessage"
-      );
+      renderVideoAnalysis(data);
+      renderOverview();
+      if (!silent) showBanner("videoMessage", `Loaded saved analysis #${state.videoAnalysisId} (${data.analysis?.video_name}).`);
     } catch (err) {
-      if (!state.video) {
-        setText("reportVideoStatus", `Unavailable (${err.message})`);
-      }
-      showMessage(`Could not load saved video analysis: ${err.message}`, "videoMessage");
+      if (!silent) showBanner("videoMessage", `Could not load latest analysis: ${err.message}`, "error");
     }
   }
 
-  function renderOverview() {
-    const loc = state.location;
-    const t = state.traffic;
-    const v = state.video;
-    const roads = Array.isArray(v?.roads) ? v.roads : [];
+  function uploadAndAnalyzeVideo() {
+    if (!state.videoFile) return;
+    const btn = $("analyzeVideoButton");
+    btn.disabled = true;
+    $("uploadProgress")?.classList.remove("hidden");
 
-    setText("overviewPlace", loc?.name || "No location selected");
-    setText(
-      "overviewCoords",
-      loc ? `${Number(loc.lat).toFixed(5)}, ${Number(loc.lon).toFixed(5)}` : "Coordinates will appear here."
-    );
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", apiUrl(state.backend.uploadRoute || ENDPOINTS.videoUpload));
+    xhr.timeout = 300000;
+    let timer = null;
 
-    if (t && t.current_speed != null) {
-      const ratio =
-        t.speed_ratio != null
-          ? Number(t.speed_ratio)
-          : Number(t.free_flow_speed) > 0
-            ? Number(t.current_speed) / Number(t.free_flow_speed)
-            : NaN;
-      setText("overviewSpeed", `${fmt(t.current_speed, 0)} km/h`);
-      setText("overviewFreeFlow", `Free-flow: ${t.free_flow_speed != null ? fmt(t.free_flow_speed, 0) + " km/h" : "—"}`);
-      setText("overviewCongestion", t.congestion || deriveCongestion(ratio));
-      setText("overviewRatio", Number.isFinite(ratio) ? `Speed ratio: ${fmt(ratio * 100, 0)}%` : "Speed ratio: —");
-    } else {
-      setText("overviewSpeed", "—");
-      setText("overviewFreeFlow", "Free-flow: —");
-      setText("overviewCongestion", "—");
-      setText("overviewRatio", "Speed ratio: —");
-    }
-
-    const uniqueTotal = v?.unique_vehicles;
-    const explicitTotal = v?.total_detections ?? v?.vehicle_count;
-    if (uniqueTotal != null && Number.isFinite(Number(uniqueTotal))) {
-      setText("overviewVehiclesLabel", "Unique vehicles");
-      setText("overviewVehicles", fmt(uniqueTotal, 0));
-    } else if (explicitTotal != null && Number.isFinite(Number(explicitTotal))) {
-      setText("overviewVehiclesLabel", "Video detections");
-      setText("overviewVehicles", fmt(explicitTotal, 0));
-    } else if (roads.length) {
-      const avgSum = roads.reduce((sum, r) => sum + (Number(r.average_count) || 0), 0);
-      setText("overviewVehiclesLabel", "Avg vehicles / frame");
-      setText("overviewVehicles", fmt(avgSum, 2));
-    } else {
-      setText("overviewVehiclesLabel", "Unique vehicles");
-      setText("overviewVehicles", "—");
-    }
-    const isSingleEstimate =
-      v?.road_segmentation_available === false || v?.scene_mode === "single_road_estimate";
-    setText(
-      "overviewRoadCount",
-      roads.length
-        ? isSingleEstimate
-          ? `Road segments: ${roads.length} (single-scene estimate)`
-          : `Road segments: ${roads.length}`
-        : "Road segments: —"
-    );
-    setText("overviewFrames", v?.frames_processed != null ? String(v.frames_processed) : "—");
-    setText("overviewVideoName", v?.video_name ? `Clip: ${v.video_name}` : "Clip: —");
-
-    const trafficSummary =
-      t && t.current_speed != null
-        ? `${loc?.name || "Selected point"} reports ${fmt(t.current_speed, 0)} km/h current speed vs ${fmt(t.free_flow_speed, 0)} km/h free-flow speed (${t.congestion || "unclassified"} congestion, source: ${t.source || "TomTom"}).`
-        : loc
-          ? `Location "${loc.name}" is selected, but live traffic speed data has not been loaded yet.`
-          : "Select a location on Tab 1 and load traffic data to populate this overview.";
-
-    setText("finalSummary", trafficSummary);
-
-    if (state.history.length) {
-      const speeds = state.history.map((r) => Number(r.current_speed)).filter(Number.isFinite);
-      const minSpd = speeds.length ? Math.min(...speeds) : NaN;
-      const maxSpd = speeds.length ? Math.max(...speeds) : NaN;
-      const forecastText =
-        state.forecast?.status === "success" && Array.isArray(state.forecast.forecast) && state.forecast.forecast.length
-          ? ` Forecast: ${state.forecast.forecast.map((f) => `${f.minutes_ahead}m → ${fmt(f.predicted_speed, 1)} km/h (${f.predicted_congestion})`).join(", ")}.`
-          : "";
-      setText(
-        "overviewHistorySummary",
-        `${state.history.length} historical reading(s) saved for this location (range: ${fmt(minSpd, 0)}–${fmt(maxSpd, 0)} km/h).${forecastText}`
-      );
-    } else {
-      setText("overviewHistorySummary", "No historical speed readings saved for this location yet.");
-    }
-
-    if (v && v.frames_processed != null) {
-      const roadSummary = roads
-        .map((r) => `${r.road}: avg ${r.average_count}, max ${r.max_count} (${r.density}, ${r.green_seconds}s sim green)`)
-        .join(" | ");
-      setText(
-        "overviewVideoSummary",
-        `Processed clip "${v.video_name || "unknown"}" (${v.frames_processed} frames). ${roadSummary || "No road segments reported."}`
-      );
-    } else {
-      setText("overviewVideoSummary", "No saved YOLO video analysis is currently available.");
-    }
-
-    const hasClassCounts = Boolean(v && (v.unique_class_counts || v.class_counts || v.vehicle_class_counts || v.counts_by_class));
-    const hasVolume = Boolean(t && t.vehicle_volume != null);
-    setText(
-      "reportVolumeStatus",
-      hasClassCounts || hasVolume
-        ? "Available from backend response"
-        : "Unavailable (TomTom & current pipeline omit class breakdown / live counts)"
-    );
-  }
-
-  function exportSummaryReport() {
-    const report = {
-      project: "NEXUS AI Traffic Intelligence",
-      generated_at: new Date().toISOString(),
-      location: state.location,
-      traffic: state.traffic,
-      history_count: state.history.length,
-      history: state.history,
-      forecast: state.forecast,
-      video_analysis: state.video,
-      video_analysis_created_at: state.videoCreatedAt,
-      data_availability: {
-        traffic_api: Boolean(state.traffic),
-        history_readings: state.history.length,
-        forecast_status: state.forecast?.status || "unavailable",
-        saved_yolo_analysis: Boolean(state.video),
-        direct_browser_video_upload: Boolean(state.backend.uploadRoute)
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.min(90, Math.round((e.loaded / e.total) * 90));
+        if ($("progressBar")) $("progressBar").style.width = `${pct}%`;
+        setText("progressPercent", `${pct}%`);
+        setText("progressText", `Uploading video (${pct}%)…`);
       }
     };
 
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "nexus_traffic_report.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    xhr.upload.onload = () => {
+      const t0 = Date.now();
+      if ($("progressBar")) $("progressBar").style.width = "95%";
+      setText("progressPercent", "95%");
+      setText("progressText", "Upload complete — server analyzing with YOLO & ByteTrack… (0s)");
+      timer = setInterval(() => {
+        const secs = Math.floor((Date.now() - t0) / 1000);
+        setText("progressText", `Server analyzing sampled frames with YOLO… (${secs}s)`);
+      }, 1000);
+    };
+
+    xhr.onload = () => {
+      if (timer) clearInterval(timer);
+      btn.disabled = false;
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        data = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data.analysis) {
+        if ($("progressBar")) $("progressBar").style.width = "100%";
+        setText("progressPercent", "100%");
+        setText("progressText", "YOLO analysis completed");
+        state.video = data.analysis;
+        state.videoCreatedAt = data.created_at || new Date().toISOString();
+        state.videoAnalysisId = data.analysis_id ?? null;
+        persistState();
+        renderVideoAnalysis(data);
+        renderOverview();
+        showBanner("videoMessage", `YOLO analysis completed for "${data.analysis.video_name}" (#${state.videoAnalysisId}).`);
+      } else {
+        showBanner("videoMessage", data.detail || `Analysis failed (HTTP ${xhr.status}).`, "error");
+      }
+    };
+
+    xhr.onerror = () => {
+      if (timer) clearInterval(timer);
+      btn.disabled = false;
+      showBanner("videoMessage", `Connection lost waiting for ${API_BASE}.`, "error");
+    };
+
+    xhr.ontimeout = () => {
+      if (timer) clearInterval(timer);
+      btn.disabled = false;
+      showBanner("videoMessage", "Video analysis timed out after 300s.", "error");
+    };
+
+    const form = new FormData();
+    form.append("file", state.videoFile, state.videoFile.name);
+    xhr.send(form);
+  }
+
+  /* ---------- Auth & Events ---------- */
+
+  function syncAuthUI() {
+    const initials = (state.auth.name || "OP")
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0].toUpperCase())
+      .join("") || "OP";
+    setText("topAvatarInitials", initials);
+    setText("topProfileName", state.auth.name || "Operator");
+    setText("profileNameVal", state.auth.name || "Operator");
+    setText("profileEmailVal", state.auth.email || "operator@traffiq-ai.local");
   }
 
   function bindEvents() {
-    bindNavigation();
+    document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+    document.addEventListener("click", (e) => {
+      const targetBtn = e.target.closest("[data-goto-view]");
+      if (targetBtn) {
+        switchView(targetBtn.dataset.gotoView);
+        return;
+      }
+      if (e.target.closest("[data-retry-cameras]")) {
+        scanNearbyCameras();
+      }
+    });
 
-    $("searchButton")?.addEventListener("click", searchPlaces);
+    $("sidebarToggle")?.addEventListener("click", () => {
+      $("appShell")?.classList.toggle("sidebar-collapsed");
+      setTimeout(() => map?.invalidateSize(), 240);
+    });
+    $("mobileMenuBtn")?.addEventListener("click", () => $("appShell")?.classList.toggle("mobile-nav-open"));
+    $("sidebarBackdrop")?.addEventListener("click", () => $("appShell")?.classList.remove("mobile-nav-open"));
+
+    $("topLocationChip")?.addEventListener("click", () => switchView("live-traffic"));
+    $("overviewSelectLocBtn")?.addEventListener("click", () => switchView("live-traffic"));
+    $("overviewRefreshBtn")?.addEventListener("click", () => {
+      checkBackend();
+      loadLatestVideo(true);
+      if (state.location) loadTraffic();
+    });
+    $("retryConnectionBtn")?.addEventListener("click", () => {
+      checkBackend();
+      loadLatestVideo(true);
+    });
+    $("overviewExportBtn")?.addEventListener("click", () => {
+      const report = {
+        project: "TRAFFIQ-AI",
+        exported_at: new Date().toISOString(),
+        location: state.location,
+        traffic: state.traffic,
+        history_count: state.history.length,
+        forecast: state.forecast,
+        video_analysis: state.video
+      };
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "traffiq_ai_report.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Global command search (Ctrl+K / Enter jumps to Live Traffic & searches AP)
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        $("globalSearchInput")?.focus();
+      }
+    });
+    $("globalSearchInput")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const q = e.target.value.trim();
+        if (!q) return;
+        switchView("live-traffic");
+        if ($("placeSearch")) $("placeSearch").value = q;
+        searchPlaces(q);
+      }
+    });
+
+    // Activity chart mode toggle
+    $("activityModeTimeline")?.addEventListener("click", () => {
+      state.activityMode = "timeline";
+      $("activityModeTimeline")?.classList.add("active-toggle");
+      $("activityModeSpeed")?.classList.remove("active-toggle");
+      renderOverviewActivityChart();
+    });
+    $("activityModeSpeed")?.addEventListener("click", () => {
+      state.activityMode = "speed";
+      $("activityModeSpeed")?.classList.add("active-toggle");
+      $("activityModeTimeline")?.classList.remove("active-toggle");
+      renderOverviewActivityChart();
+    });
+
+    // Notification popover
+    $("notifBellBtn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      $("notifPopover")?.classList.toggle("hidden");
+    });
+    document.addEventListener("click", (e) => {
+      const pop = $("notifPopover");
+      if (pop && !pop.classList.contains("hidden") && !e.target.closest(".notif-wrapper")) {
+        pop.classList.add("hidden");
+      }
+    });
+    $("openAlertsFromBell")?.addEventListener("click", () => {
+      $("notifPopover")?.classList.add("hidden");
+      switchView("traffic-alerts");
+    });
+
+    // Live Map controls
+    document.querySelectorAll(".tile-opt").forEach((btn) => {
+      btn.addEventListener("click", () => applyTileLayer(btn.dataset.tile));
+    });
+    $("searchButton")?.addEventListener("click", () => searchPlaces());
     $("placeSearch")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") searchPlaces();
     });
-    $("currentLocationButton")?.addEventListener("click", handleCurrentLocation);
-    $("locationContinue")?.addEventListener("click", () => {
-      if (!state.location) return;
-      switchTab("traffic");
-      loadTraffic();
+    document.querySelectorAll(".preset-chip[data-preset-query]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const q = btn.dataset.presetQuery || "";
+        if ($("placeSearch")) $("placeSearch").value = q;
+        searchPlaces(q);
+      });
     });
-    $("refreshTraffic")?.addEventListener("click", () => loadTraffic());
-
-    const fileInput = $("videoFile");
-    fileInput?.addEventListener("change", () => selectVideo(fileInput.files[0]));
-    const dropzone = $("dropzone");
-    dropzone?.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      dropzone.style.borderColor = "#4d91ff";
+    $("refreshTrafficBtn")?.addEventListener("click", loadTraffic);
+    $("analyticsRefreshBtn")?.addEventListener("click", loadTraffic);
+    $("findNearbyCamerasBtn")?.addEventListener("click", () => {
+      scanNearbyCameras();
+      switchView("monitoring-locations");
     });
-    dropzone?.addEventListener("dragleave", () => {
-      dropzone.style.borderColor = "";
-    });
-    dropzone?.addEventListener("drop", (e) => {
-      e.preventDefault();
-      dropzone.style.borderColor = "";
-      selectVideo(e.dataTransfer.files[0]);
-    });
-    $("removeVideo")?.addEventListener("click", clearSelectedVideo);
-    $("analyzeVideoButton")?.addEventListener("click", handleAnalyzeVideoClick);
-    $("refreshVideo")?.addEventListener("click", loadLatestVideo);
-    $("toggleSourceVideo")?.addEventListener("click", () => {
-      const ann = $("annotatedVideo");
-      const raw = $("videoPreview");
-      const btn = $("toggleSourceVideo");
-      if (!ann || !raw || !state.videoPreviewUrl) return;
-      showingOriginalPreview = !showingOriginalPreview;
-      if (showingOriginalPreview) {
-        ann.pause();
-        ann.classList.add("hidden");
-        raw.classList.remove("hidden");
-        if (btn) btn.textContent = "View YOLO feed";
-      } else {
-        raw.pause();
-        raw.classList.add("hidden");
-        ann.classList.remove("hidden");
-        if (btn) btn.textContent = "View original";
+    $("scanCamerasBtn")?.addEventListener("click", scanNearbyCameras);
+    $("currentLocationButton")?.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showBanner("locationMessage", "Browser geolocation unavailable.", "error");
+        return;
       }
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude: lat, longitude: lon } = pos.coords;
+          if (!insideAP(lat, lon)) {
+            showBanner("locationMessage", "Device GPS is outside Andhra Pradesh bounds. Search an AP city instead.", "warn");
+            return;
+          }
+          const name = await reverseGeocode(lat, lon);
+          selectLocation(lat, lon, name);
+        },
+        () => showBanner("locationMessage", "Location permission denied or unavailable.", "warn")
+      );
     });
-    $("stepBackVideo")?.addEventListener("click", () => {
-      const v = showingOriginalPreview ? $("videoPreview") : $("annotatedVideo");
+
+    // Vehicle Detection upload
+    $("videoFile")?.addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      state.videoFile = f;
+      $("videoSelected")?.classList.remove("hidden");
+      setText("videoFilename", f.name);
+      setText("videoFilesize", `${(f.size / 1048576).toFixed(2)} MB`);
+      $("analyzeVideoButton").disabled = false;
+      if (state.videoPreviewUrl) URL.revokeObjectURL(state.videoPreviewUrl);
+      state.videoPreviewUrl = URL.createObjectURL(f);
+      const pv = $("videoPreview");
+      if (pv) {
+        pv.src = state.videoPreviewUrl;
+        pv.classList.remove("hidden");
+      }
+      $("annotatedPlayerWrap")?.classList.add("hidden");
+      showBanner("videoMessage", `Selected "${f.name}". Ready to upload and run YOLO.`);
+    });
+    $("removeVideoBtn")?.addEventListener("click", () => {
+      state.videoFile = null;
+      if ($("videoFile")) $("videoFile").value = "";
+      $("videoSelected")?.classList.add("hidden");
+      $("videoPreview")?.classList.add("hidden");
+      $("analyzeVideoButton").disabled = true;
+      showBanner("videoMessage", "No video selected.");
+    });
+    $("analyzeVideoButton")?.addEventListener("click", uploadAndAnalyzeVideo);
+    $("refreshVideoBtn")?.addEventListener("click", () => loadLatestVideo(false));
+    $("toggleSourceVideoBtn")?.addEventListener("click", () => {
+      if (!state.videoPreviewUrl) return;
+      state.showingOriginalPreview = !state.showingOriginalPreview;
+      $("annotatedVideo")?.classList.toggle("hidden", state.showingOriginalPreview);
+      $("videoPreview")?.classList.toggle("hidden", !state.showingOriginalPreview);
+      setText("toggleSourceVideoBtn", state.showingOriginalPreview ? "View YOLO Feed" : "View Original");
+    });
+    const activePlayer = () => (state.showingOriginalPreview ? $("videoPreview") : $("annotatedVideo"));
+    $("stepBackVideoBtn")?.addEventListener("click", () => {
+      const v = activePlayer();
       if (v) {
         v.pause();
         v.currentTime = Math.max(0, (v.currentTime || 0) - 0.5);
       }
     });
-    $("stepForwardVideo")?.addEventListener("click", () => {
-      const v = showingOriginalPreview ? $("videoPreview") : $("annotatedVideo");
+    $("stepForwardVideoBtn")?.addEventListener("click", () => {
+      const v = activePlayer();
       if (v) {
         v.pause();
         v.currentTime = Math.min(v.duration || 9999, (v.currentTime || 0) + 0.5);
       }
     });
-    $("playPauseAnnotated")?.addEventListener("click", () => {
-      const v = showingOriginalPreview ? $("videoPreview") : $("annotatedVideo");
+    $("playPauseVideoBtn")?.addEventListener("click", () => {
+      const v = activePlayer();
       if (!v) return;
       if (v.paused) v.play().catch(() => {});
       else v.pause();
     });
-    $("exportReport")?.addEventListener("click", exportSummaryReport);
+
+    // Settings
+    if ($("settingsApiUrl")) $("settingsApiUrl").value = API_BASE;
+    $("saveSettingsBtn")?.addEventListener("click", () => {
+      const val = ($("settingsApiUrl")?.value || "").trim().replace(/\/+$/, "");
+      if (val) localStorage.setItem(API_OVERRIDE_KEY, val);
+      else localStorage.removeItem(API_OVERRIDE_KEY);
+      API_BASE = resolveApiBase();
+      showBanner("settingsStatusBanner", `Backend URL updated to ${API_BASE}. Reconnecting…`);
+      checkBackend();
+    });
+    $("resetSettingsBtn")?.addEventListener("click", () => {
+      localStorage.removeItem(API_OVERRIDE_KEY);
+      API_BASE = resolveApiBase();
+      if ($("settingsApiUrl")) $("settingsApiUrl").value = API_BASE;
+      showBanner("settingsStatusBanner", `Reset to default backend URL (${API_BASE}).`);
+      checkBackend();
+    });
+    $("clearSessionDataBtn")?.addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      window.location.reload();
+    });
+
+    // Auth / Profile / Logout
+    $("topProfileBtn")?.addEventListener("click", () => switchView("profile"));
+    $("logoutNavBtn")?.addEventListener("click", () => {
+      state.auth.signedIn = false;
+      persistAuth();
+      $("authScreen")?.classList.remove("hidden");
+    });
+    $("openAuthFromProfileBtn")?.addEventListener("click", () => $("authScreen")?.classList.remove("hidden"));
+    $("guestContinueBtn")?.addEventListener("click", () => {
+      state.auth.signedIn = true;
+      persistAuth();
+      $("authScreen")?.classList.add("hidden");
+    });
+    $("togglePasswordBtn")?.addEventListener("click", () => {
+      const inp = $("authPassword");
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      setText("togglePasswordBtn", show ? "Hide" : "Show");
+    });
+    $("toggleAuthModeBtn")?.addEventListener("click", () => {
+      state.isRegisterMode = !state.isRegisterMode;
+      $("authNameGroup")?.classList.toggle("hidden", !state.isRegisterMode);
+      setText("authHeading", state.isRegisterMode ? "Create workspace account" : "Sign in to workspace");
+      setText("authSubmitBtn", state.isRegisterMode ? "Create Account" : "Sign In to TRAFFIQ-AI");
+      setText("toggleAuthModeBtn", state.isRegisterMode ? "Back to sign in" : "Create account");
+    });
+    $("authForm")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const email = ($("authEmail")?.value || "").trim();
+      const name = ($("authName")?.value || "").trim() || email.split("@")[0] || "Operator";
+      state.auth = { signedIn: true, name, email };
+      persistAuth();
+      syncAuthUI();
+      $("authScreen")?.classList.add("hidden");
+    });
   }
 
-  function init() {
-    initMaps();
+  async function init() {
+    initMap();
     bindEvents();
-
-    if (state.location && insideAP(Number(state.location.lat), Number(state.location.lon))) {
-      $("placeSearch").value = state.location.name || "";
-      syncLocationUI(state.location);
-      if (state.traffic) renderTrafficData(state.traffic);
-      if (state.history.length) renderHistoryData(state.history);
-      if (state.forecast) renderForecastData(state.forecast);
-      if (state.video) renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
-
-      switchTab(state.activeTab);
-      if (state.activeTab === "traffic") {
-        loadTraffic();
-      }
-    } else {
-      state.location = null;
-      state.activeTab = "location";
-      persistState();
-      switchTab("location");
-      if (state.video) renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
-    }
-
+    syncAuthUI();
+    switchView(state.activeView);
+    if (state.video) renderVideoAnalysis(state.video);
+    if (state.traffic || state.history.length || state.forecast) renderTrafficPages();
+    renderRoadTrafficConditions();
+    renderSmartSignalTiming();
+    renderCamerasView();
     renderOverview();
-    checkBackend();
+    await checkBackend();
+    if (state.backend.healthy) {
+      loadLatestVideo(true);
+    }
   }
 
   init();
