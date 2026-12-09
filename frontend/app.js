@@ -45,16 +45,36 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const PRODUCTION_API_BASE = "https://nexus-ai-traffic-intelligence.onrender.com";
+
+  function isLocalHostname() {
+    const host = window.location.hostname;
+    return host === "127.0.0.1" || host === "localhost" || window.location.protocol === "file:";
+  }
+
   function resolveApiBase() {
-    const override = (localStorage.getItem(API_OVERRIDE_KEY) || "").trim();
-    if (override) return override.replace(/\/+$/, "");
+    const isLocal = isLocalHostname();
+    const rawOverride = (localStorage.getItem(API_OVERRIDE_KEY) || "").trim().replace(/\/+$/, "");
+    if (rawOverride) {
+      const staleDeprecated = /traffiq-ai-backend\.onrender\.com/i.test(rawOverride);
+      const unsafeMixedContent =
+        window.location.protocol === "https:" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(rawOverride);
+      if (staleDeprecated || unsafeMixedContent) {
+        try {
+          localStorage.removeItem(API_OVERRIDE_KEY);
+        } catch {
+          // Ignore storage removal errors.
+        }
+      } else {
+        return rawOverride;
+      }
+    }
     const configured = typeof window.NEXUS_API_BASE === "string" ? window.NEXUS_API_BASE.trim() : "";
     if (configured) return configured.replace(/\/+$/, "");
-    const host = window.location.hostname;
-    if (host === "127.0.0.1" || host === "localhost" || window.location.protocol === "file:") {
+    if (isLocal) {
       return "http://127.0.0.1:8000";
     }
-    return "https://traffiq-ai-backend.onrender.com";
+    return PRODUCTION_API_BASE;
   }
 
   let API_BASE = resolveApiBase();
@@ -1076,25 +1096,44 @@
     el.className = tone ? `pill-tag ${tone}` : "pill-tag";
   }
 
+  let healthCheckInFlight = false;
+
   async function checkBackend() {
+    if (healthCheckInFlight) return;
+    healthCheckInFlight = true;
     const pill = $("backendStatusPill");
     const dot = $("backendStatusDot");
+    const isLocalHost = isLocalHostname();
+    const healthTimeoutMs = isLocalHost ? 12000 : 45000;
+
+    if (!state.backend.healthy) {
+      setText("connectionStatus", isLocalHost ? "Checking Backend…" : "Waking Render Backend…");
+      if (pill) pill.className = "status-pill warn";
+      if (dot) dot.className = "live-dot warn";
+    }
+
     try {
       let health = null;
+      const isValidTraffiqHealth = (h) =>
+        Boolean(h && typeof h === "object" && "tomtom_key_configured" in h && "history_database" in h);
+
       try {
-        health = await fetchJson(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 12000);
+        health = await fetchJson(apiUrl(ENDPOINTS.health), { cache: "no-store" }, healthTimeoutMs);
       } catch (primaryErr) {
         health = null;
       }
 
-      const isValidTraffiqHealth = (h) =>
-        Boolean(h && typeof h === "object" && "tomtom_key_configured" in h && "history_database" in h);
+      // On Render free tier, retry once if the first cold-start request timed out while spinning up.
+      if (!isValidTraffiqHealth(health) && !isLocalHost) {
+        setText("connectionStatus", "Waking Render Server…");
+        try {
+          health = await fetchJson(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 35000);
+        } catch {
+          health = null;
+        }
+      }
 
       // If default port 8000 is offline or occupied by another app locally, auto-check isolated port 8001.
-      const isLocalHost =
-        window.location.hostname === "127.0.0.1" ||
-        window.location.hostname === "localhost" ||
-        window.location.protocol === "file:";
       const hasExplicitOverride = Boolean(
         (localStorage.getItem(API_OVERRIDE_KEY) || "").trim() ||
           (typeof window.NEXUS_API_BASE === "string" && window.NEXUS_API_BASE.trim())
@@ -1163,6 +1202,8 @@
         $("kpiVehiclesTag").className = "pill-tag danger";
       }
       return;
+    } finally {
+      healthCheckInFlight = false;
     }
 
     try {
@@ -1172,7 +1213,7 @@
       showBanner(
         "videoIntegrationNotice",
         state.backend.uploadRoute
-          ? `YOLO + IoU video upload endpoint active (${state.backend.uploadRoute}).`
+          ? `YOLO + ByteTrack video upload endpoint active (${state.backend.uploadRoute}).`
           : "Video upload endpoint unreachable. Check backend status.",
         state.backend.uploadRoute ? "info" : "warn"
       );
@@ -2075,6 +2116,10 @@
     if (state.backend.healthy) {
       loadLatestVideo(true);
     }
+    setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      checkBackend();
+    }, 60000);
   }
 
   init();

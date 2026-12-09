@@ -29,8 +29,10 @@ router = APIRouter(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "nexus_traffic_history.db"
-ANNOTATED_DIR = BASE_DIR / "annotated_videos"
+_custom_db = os.getenv("DATABASE_PATH", "").strip()
+DB_PATH = Path(_custom_db) if _custom_db else (BASE_DIR / "nexus_traffic_history.db")
+_custom_annotated = os.getenv("ANNOTATED_VIDEOS_DIR", "").strip()
+ANNOTATED_DIR = Path(_custom_annotated) if _custom_annotated else (BASE_DIR / "annotated_videos")
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 
 _model_lock = threading.Lock()
@@ -61,6 +63,11 @@ def get_yolo_model() -> YOLO:
             active_path, _ = resolve_active_model_path()
             if not active_path.exists():
                 raise FileNotFoundError(f"Trained YOLO model not found: {active_path}")
+            with active_path.open("rb") as fh:
+                if fh.read(36).startswith(b"version https://git-lfs.github.com"):
+                    raise RuntimeError(
+                        f"YOLO model at {active_path.name} is an unresolved Git LFS pointer; run 'git lfs pull' during build."
+                    )
             configure_torch_threads()
             _yolo_model = YOLO(str(active_path))
         return _yolo_model
@@ -116,6 +123,7 @@ class VehicleAnalysis(BaseModel):
 
 
 def connect_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
 
     conn.execute("""
@@ -127,6 +135,13 @@ def connect_db():
     """)
 
     return conn
+
+
+def init_vehicle_analysis_db() -> None:
+    """Ensure SQLite table and annotated video folder exist on startup."""
+    ANNOTATED_DIR.mkdir(parents=True, exist_ok=True)
+    with connect_db():
+        pass
 
 
 def cleanup_old_annotated_videos(retained_ids: set[int]) -> None:

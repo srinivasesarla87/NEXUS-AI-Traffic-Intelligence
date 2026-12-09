@@ -1,7 +1,10 @@
 
+import logging
 import os
+import shutil
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List
 
 import httpx
@@ -12,28 +15,40 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+logger = logging.getLogger("traffiq_ai.main")
+
 app = FastAPI(title="NEXUS AI Traffic API", version="1.1.0")
-from vehicle_analysis_api import router as vehicle_analysis_router
+from vehicle_analysis_api import init_vehicle_analysis_db, router as vehicle_analysis_router
 from camera_api import router as camera_router
 
 DEFAULT_CORS_ORIGINS = [
+    "https://nexus-ai-frontend-enik.onrender.com",
     "http://127.0.0.1:5500",
     "http://localhost:5500",
+    "http://127.0.0.1:5505",
+    "http://localhost:5505",
     "http://127.0.0.1:5501",
     "http://localhost:5501",
     "http://127.0.0.1:3000",
     "http://localhost:3000",
 ]
+frontend_url_env = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
 extra_cors_origins = [
     origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", "").split(",")
     if origin.strip()
 ]
+if frontend_url_env:
+    extra_cors_origins.append(frontend_url_env)
 cors_origins = list(dict.fromkeys([*DEFAULT_CORS_ORIGINS, *extra_cors_origins]))
 cors_origin_regex = (
     os.getenv(
         "CORS_ORIGIN_REGEX",
-        r"^(https://.*\.onrender\.com|http://(127\.0\.0\.1|localhost)(:\d+)?)$",
+        r"^(https://nexus-ai-[a-z0-9-]+\.onrender\.com|http://(127\.0\.0\.1|localhost)(:\d+)?)$",
     ).strip()
     or None
 )
@@ -43,7 +58,7 @@ app.add_middleware(
     allow_origins=cors_origins,
     allow_origin_regex=cors_origin_regex,
     allow_credentials=False,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -53,10 +68,10 @@ TOMTOM_FLOW_URL = (
     "flowSegmentData/absolute/10/json"
 )
 
-DB_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "nexus_traffic_history.db",
-)
+BACKEND_DIR = Path(__file__).resolve().parent
+DEFAULT_DB_PATH = BACKEND_DIR / "nexus_traffic_history.db"
+CUSTOM_DB_PATH = os.getenv("DATABASE_PATH", "").strip()
+DB_PATH = str(Path(CUSTOM_DB_PATH) if CUSTOM_DB_PATH else DEFAULT_DB_PATH)
 
 
 class TrafficRequest(BaseModel):
@@ -64,13 +79,27 @@ class TrafficRequest(BaseModel):
     longitude: float = Field(..., ge=-180, le=180)
 
 
+def _ensure_database_location() -> None:
+    """Create parent folder and seed a fresh persistent disk DB copy if configured."""
+    target = Path(DB_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if CUSTOM_DB_PATH and not target.exists() and DEFAULT_DB_PATH.exists():
+        try:
+            shutil.copy2(DEFAULT_DB_PATH, target)
+            logger.info("Seeded initial SQLite database to %s", target.name)
+        except OSError as exc:
+            logger.warning("Could not seed database copy (%s); creating empty schema.", exc)
+
+
 def get_db_connection():
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     return connection
 
 
 def initialize_database():
+    _ensure_database_location()
     with get_db_connection() as connection:
         connection.execute(
             """
@@ -87,7 +116,27 @@ def initialize_database():
         )
 
 
+def _is_valid_binary_model(path: Path, min_bytes: int = 4096) -> tuple[bool, bool]:
+    """Check that model file exists, is non-trivial, and is not an unresolved Git LFS pointer."""
+    if not path.exists() or not path.is_file():
+        return False, False
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            header = fh.read(64)
+        is_pointer = header.startswith(b"version https://git-lfs.github.com")
+        return (not is_pointer and size >= min_bytes), is_pointer
+    except OSError:
+        return False, False
+
+
 initialize_database()
+init_vehicle_analysis_db()
+logger.info(
+    "Startup ready | tomtom_configured=%s | persistent_db=%s",
+    bool(TOMTOM_API_KEY),
+    bool(CUSTOM_DB_PATH),
+)
 
 
 def save_traffic_reading(
@@ -145,23 +194,31 @@ def root():
 
 @app.get("/health")
 def health():
-    from nexus_ai_pipeline import resolve_active_model_path
+    from nexus_ai_pipeline import PROJECT_DIR, resolve_active_model_path
 
     db_status = "connected"
     try:
         with get_db_connection() as connection:
             connection.execute("SELECT 1").fetchone()
-    except Exception:
+    except Exception as exc:
+        logger.error("Health check DB error: %s", exc)
         db_status = "error"
 
     active_model_path, model_version = resolve_active_model_path()
+    yolo_ready, yolo_is_lfs_pointer = _is_valid_binary_model(active_model_path)
+    lstm_path = PROJECT_DIR / "models" / "metr_la_lstm.keras"
+    lstm_ready, lstm_is_lfs_pointer = _is_valid_binary_model(lstm_path)
 
     return {
         "status": "ok" if db_status == "connected" else "degraded",
         "tomtom_key_configured": bool(TOMTOM_API_KEY),
         "history_database": db_status,
-        "yolo_model_ready": active_model_path.exists(),
+        "persistent_database": bool(CUSTOM_DB_PATH),
+        "yolo_model_ready": yolo_ready,
         "yolo_model_version": model_version,
+        "yolo_lfs_pointer": yolo_is_lfs_pointer,
+        "lstm_model_ready": lstm_ready,
+        "lstm_lfs_pointer": lstm_is_lfs_pointer,
     }
 
 

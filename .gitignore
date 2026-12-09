@@ -10,24 +10,17 @@ venv/
 
 node_modules/
 _backups/
-
-# Un-ignore required project model assets (tracked via Git LFS in .gitattributes)
-*.pt
-*.pth
-*.onnx
-*.h5
-*.keras
-!models/vehicle_detection_best.pt
-!models/metr_la_lstm.keras
+_backup/
+*.bak
 
 .DS_Store
 Thumbs.db
 
 # Large demonstration and runtime-generated videos
+annotated_videos/
 results/*.avi
 results/*.mp4
-backend/annotated_videos/
 results/vehicle_tracking/
 
-# Large external dataset
-datasets/METR-LA.csv
+# Prevent accidental nested duplicate project folder
+NEXUS_AI/TRAFFIQ-AI/

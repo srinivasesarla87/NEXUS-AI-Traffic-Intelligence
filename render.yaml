@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: traffiq-ai-backend
+    runtime: python
+    plan: free
+    healthCheckPath: /health
+    buildCommand: |
+      set -e
+      mkdir -p /tmp/git-lfs
+      curl -fsSL https://github.com/git-lfs/git-lfs/releases/download/v3.7.1/git-lfs-linux-amd64-v3.7.1.tar.gz | tar -xz -C /tmp/git-lfs
+      LFS_BIN="$(find /tmp/git-lfs -type f -name git-lfs | head -n 1)"
+      export PATH="$(dirname "$LFS_BIN"):$PATH"
+      git lfs install --local
+      git lfs pull -I "models/*"
+      python -c "from pathlib import Path; [(_ for _ in ()).throw(RuntimeError(f'Missing or LFS pointer: {p}')) if (not Path(p).exists() or Path(p).read_bytes()[:32].startswith(b'version https://git-lfs')) else None for p in ('models/vehicle_detection_best.pt', 'models/metr_la_lstm.keras')]; print('Verified binary LFS models ready')"
+      pip install --no-cache-dir --upgrade pip
+      pip install --no-cache-dir -r backend/requirements.txt
+    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    # Optional Persistent Disk (requires paid Render Starter+ plan; Render Free storage is ephemeral):
+    # disk:
+    #   name: traffiq-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TOMTOM_API_KEY
+        sync: false
+      - key: FRONTEND_URL
+        value: https://nexus-ai-frontend-enik.onrender.com
+      - key: CORS_ORIGINS
+        value: https://nexus-ai-frontend-enik.onrender.com
+      - key: CORS_ORIGIN_REGEX
+        value: ^https://nexus-ai-[a-z0-9-]+\.onrender\.com$
+      # Uncomment below if using a Render Persistent Disk on a paid plan:
+      # - key: DATABASE_PATH
+      #   value: /var/data/nexus_traffic_history.db
+      # - key: ANNOTATED_VIDEOS_DIR
+      #   value: /var/data/annotated_videos
+      - key: YOLO_UPLOAD_IMGSZ
+        value: "640"
+      - key: UPLOAD_ANNOTATED_MAX_WIDTH
+        value: "640"
+      - key: YOLO_MAX_SAMPLED_FRAMES
+        value: "16"
+      - key: TORCH_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: RENDER
+        value: "true"
+
+  - type: web
+    name: traffiq-ai-frontend
+    runtime: static
+    staticPublishPath: frontend
+    buildCommand: |
+      BASE="${BACKEND_URL:-https://nexus-ai-traffic-intelligence.onrender.com}"
+      case "$BASE" in http*) ;; *) BASE="https://$BASE" ;; esac
+      printf 'window.NEXUS_API_BASE = "%s";\n' "${BASE%/}" > frontend/config.js
+    envVars:
+      - key: BACKEND_URL
+        value: https://nexus-ai-traffic-intelligence.onrender.com

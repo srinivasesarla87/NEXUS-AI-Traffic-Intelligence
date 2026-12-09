@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TRAFFIQ-AI | Enterprise Traffic Intelligence</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <!-- Glassmorphism Authentication Screen (shown on Logout / Account Switch) -->
+  <section class="auth-screen hidden" id="authScreen" aria-label="TRAFFIQ-AI Sign In">
+    <div class="auth-card">
+      <div class="brand" style="margin-bottom: 18px;">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+            <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>TRAFFIQ<span>-AI</span></strong>
+          <small>Traffic Intelligence Platform</small>
+        </div>
+      </div>
+
+      <h2 id="authHeading" style="margin: 0 0 6px; font-size: 21px;">Sign in to workspace</h2>
+      <p id="authSubtext" style="margin: 0 0 18px; color: var(--text-secondary); font-size: 13px;">
+        Access live Andhra Pradesh traffic monitoring, YOLO video analytics, and forecasting.
+      </p>
+
+      <div id="authMessage" class="banner hidden" style="margin-bottom: 14px;"></div>
+
+      <form id="authForm">
+        <div class="field-group hidden" id="authNameGroup">
+          <label for="authName">Operator Name</label>
+          <div class="input-wrap">
+            <input id="authName" type="text" placeholder="Lavanya Bonagiri" autocomplete="name" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="authEmail">Workspace Email</label>
+          <div class="input-wrap">
+            <input id="authEmail" type="email" placeholder="operator@traffiq-ai.local" autocomplete="email" required />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="authPassword">Password</label>
+          <div class="input-wrap">
+            <input id="authPassword" type="password" placeholder="Enter password" autocomplete="current-password" required />
+            <button type="button" id="togglePasswordBtn" class="eye-btn" aria-label="Toggle password visibility">Show</button>
+          </div>
+        </div>
+        <button type="submit" id="authSubmitBtn" class="btn btn-primary btn-wide">Sign In to TRAFFIQ-AI</button>
+      </form>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px; gap: 10px; flex-wrap: wrap;">
+        <button type="button" id="toggleAuthModeBtn" class="btn btn-secondary btn-sm">Create account</button>
+        <button type="button" id="guestContinueBtn" class="btn btn-secondary btn-sm">Continue as Operator →</button>
+      </div>
+      <p style="margin: 12px 0 0; font-size: 11px; color: var(--text-secondary);">
+        Workspace session runs locally in your browser; backend API routes remain directly accessible.
+      </p>
+    </div>
+  </section>
+
+  <!-- Main Dashboard Shell -->
+  <div class="app-shell" id="appShell">
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-head">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <strong>TRAFFIQ<span>-AI</span></strong>
+            <small>Intelligence OS</small>
+          </div>
+        </div>
+        <button type="button" class="sidebar-toggle" id="sidebarToggle" title="Collapse sidebar" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="nav-groups">
+        <div class="nav-section">
+          <button type="button" class="nav-item active" data-view="overview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </svg>
+            <span class="nav-label">Overview</span>
+          </button>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-section-label">Analytics</div>
+          <button type="button" class="nav-item" data-view="live-traffic">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 21s-6-5.3-6-10a6 6 0 1112 0c0 4.7-6 10-6 10z" />
+              <circle cx="12" cy="11" r="2.2" />
+            </svg>
+            <span class="nav-label">Live Traffic</span>
+          </button>
+          <button type="button" class="nav-item" data-view="traffic-analytics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 3v18h18" />
+              <path d="M7 14l4-4 3 3 5-6" />
+            </svg>
+            <span class="nav-label">Traffic Analytics</span>
+          </button>
+          <button type="button" class="nav-item" data-view="traffic-forecast">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            <span class="nav-label">Traffic Forecast</span>
+          </button>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-section-label">AI &amp; Roads</div>
+          <button type="button" class="nav-item" data-view="vehicle-detection">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="6" width="20" height="12" rx="2" />
+              <circle cx="8" cy="12" r="2" />
+              <path d="M14 10h4M14 14h3" />
+            </svg>
+            <span class="nav-label">Vehicle Detection</span>
+            <span class="nav-badge">YOLO</span>
+          </button>
+          <button type="button" class="nav-item" data-view="road-insights">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M6 20L9 4M18 20L15 4M12 6v3M12 13v3" />
+            </svg>
+            <span class="nav-label">Road Traffic Conditions</span>
+          </button>
+          <button type="button" class="nav-item" data-view="signal-optimizer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="7" y="2" width="10" height="20" rx="3" />
+              <circle cx="12" cy="7" r="1.5" />
+              <circle cx="12" cy="12" r="1.5" />
+              <circle cx="12" cy="17" r="1.5" />
+            </svg>
+            <span class="nav-label">Smart Signal Timing</span>
+          </button>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-section-label">Operations</div>
+          <button type="button" class="nav-item" data-view="traffic-alerts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 01-3.46 0" />
+            </svg>
+            <span class="nav-label">Traffic Density Alerts</span>
+            <span class="nav-badge warn hidden" id="sidebarAlertBadge">0</span>
+          </button>
+          <button type="button" class="nav-item" data-view="monitoring-locations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 7l-7 5 7 5V7z" />
+              <rect x="1" y="5" width="15" height="14" rx="2" />
+            </svg>
+            <span class="nav-label">Nearby Traffic Cameras</span>
+          </button>
+        </div>
+
+        <div class="nav-section">
+          <div class="nav-section-label">System</div>
+          <button type="button" class="nav-item" data-view="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+            </svg>
+            <span class="nav-label">Settings</span>
+          </button>
+          <button type="button" class="nav-item" data-view="profile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+            <span class="nav-label">Profile</span>
+          </button>
+          <button type="button" class="nav-item danger-item" id="logoutNavBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            <span class="nav-label">Logout</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-workspace-pill">
+        <span class="live-dot"></span>
+        <span>Andhra Pradesh Grid</span>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <!-- Top Navigation Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+          <div class="command-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input id="globalSearchInput" type="search" placeholder="Search AP city, road, or junction..." autocomplete="off" />
+            <span class="kbd-hint">Ctrl K</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="top-chip location-chip" id="topLocationChip" title="Change monitoring location">
+            <span class="live-dot" style="background: var(--cyan); box-shadow: 0 0 10px rgba(0,212,255,0.7);"></span>
+            <span class="truncate" id="topLocationLabel">Select AP Location</span>
+          </button>
+
+          <div class="status-pill warn" id="backendStatusPill">
+            <span class="live-dot warn" id="backendStatusDot"></span>
+            <span id="connectionStatus">Checking…</span>
+          </div>
+
+          <div class="notif-wrapper">
+            <button type="button" class="icon-btn" id="notifBellBtn" aria-label="Traffic notifications">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 01-3.46 0" />
+              </svg>
+              <span class="notif-count hidden" id="notifBadgeCount">0</span>
+            </button>
+            <div class="notif-popover hidden" id="notifPopover">
+              <div class="notif-popover-head">
+                <h4>Live System Alerts</h4>
+                <button type="button" class="btn btn-secondary btn-sm" id="openAlertsFromBell">View all</button>
+              </div>
+              <div class="notif-list" id="notifPopoverList">
+                <div class="notif-item"><strong>Monitoring active</strong><span>Select a location or upload video to view alerts.</span></div>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="profile-btn" id="topProfileBtn" title="Operator profile">
+            <div class="avatar-circle" id="topAvatarInitials">LB</div>
+            <div class="profile-meta">
+              <b id="topProfileName">Operator</b>
+              <small id="topProfileRole">Traffic AI Admin</small>
+            </div>
+          </button>
+        </div>
+      </header>
+
+      <!-- VIEW 1: OVERVIEW DASHBOARD (Reference Bento Design) -->
+      <section class="view-page active" id="view-overview">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">TRAFFIC INTELLIGENCE COMMAND</div>
+            <h1>Overview</h1>
+            <p>Real-time TomTom speed flow, YOLO vehicle detections, and Andhra Pradesh corridor telemetry.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-secondary" id="overviewSelectLocBtn">⌖ Select Location</button>
+            <button type="button" class="btn btn-secondary" id="overviewRefreshBtn">↻ Sync Live Data</button>
+            <button type="button" class="btn btn-primary" id="overviewExportBtn">↓ Export Report</button>
+          </div>
+        </div>
+
+        <!-- Real-Time Backend Service Health Strip -->
+        <div class="system-health-strip" id="systemHealthStrip">
+          <div class="health-badges">
+            <span class="pill-tag warn" id="sysBackendBadge">Backend: Checking…</span>
+            <span class="pill-tag" id="sysTomTomBadge">TomTom: Checking…</span>
+            <span class="pill-tag" id="sysDbBadge">Database: Checking…</span>
+            <span class="pill-tag" id="sysYoloBadge">YOLO Model: Checking…</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="retryConnectionBtn">↻ Retry Connection</button>
+        </div>
+
+        <!-- 4 Hero KPI Cards -->
+        <div class="kpi-grid">
+          <!-- Card 1: Total Vehicles Detected -->
+          <article class="glass-card kpi-card">
+            <div>
+              <div class="kpi-top">
+                <span class="kpi-label">Total Vehicles Detected</span>
+                <span class="pill-tag live" id="kpiVehiclesTag">YOLO Ready</span>
+              </div>
+              <div class="kpi-value" id="kpiVehiclesValue">—</div>
+              <div class="kpi-trend" id="kpiVehiclesTrend">Awaiting video analysis</div>
+            </div>
+            <div class="kpi-visual">
+              <canvas id="kpiVehiclesSpark"></canvas>
+            </div>
+          </article>
+
+          <!-- Card 2: Traffic Congestion Level -->
+          <article class="glass-card kpi-card">
+            <div>
+              <div class="kpi-top">
+                <span class="kpi-label">Traffic Congestion Level</span>
+                <span class="pill-tag" id="kpiCongestionTag">TomTom</span>
+              </div>
+              <div class="kpi-value" id="kpiCongestionValue">—</div>
+              <div class="kpi-trend" id="kpiCongestionTrend">Select a road on Live Traffic</div>
+            </div>
+            <div class="kpi-visual" style="align-items: center;">
+              <div class="dot-matrix" id="kpiCongestionMatrix" aria-hidden="true"></div>
+            </div>
+          </article>
+
+          <!-- Card 3: Average Vehicle Speed -->
+          <article class="glass-card kpi-card">
+            <div>
+              <div class="kpi-top">
+                <span class="kpi-label">Average Vehicle Speed</span>
+                <span class="pill-tag" id="kpiSpeedTag">km/h</span>
+              </div>
+              <div class="kpi-value" id="kpiSpeedValue">— <small>km/h</small></div>
+              <div class="kpi-trend" id="kpiSpeedTrend">Free-flow baseline: —</div>
+            </div>
+            <div class="kpi-visual">
+              <canvas id="kpiSpeedSpark"></canvas>
+            </div>
+          </article>
+
+          <!-- Card 4: Active Monitoring Locations -->
+          <article class="glass-card kpi-card">
+            <div>
+              <div class="kpi-top">
+                <span class="kpi-label">Active Monitoring Locations</span>
+                <span class="pill-tag" id="kpiLocationsTag">AP Grid</span>
+              </div>
+              <div class="kpi-value" id="kpiLocationsValue">0</div>
+              <div class="kpi-trend" id="kpiLocationsTrend">No active coordinates or cameras yet</div>
+            </div>
+            <div class="kpi-visual">
+              <canvas id="kpiLocationsSpark"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <!-- Middle Bento Row: Vehicle Distribution Donut + Traffic Activity Overview -->
+        <div class="bento-mid-grid">
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Vehicle Distribution</h3>
+                <p id="overviewVehicleSubtitle">Breakdown from latest YOLO video analysis</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-goto-view="vehicle-detection">Open YOLO →</button>
+            </div>
+            <div class="donut-split">
+              <div class="donut-box">
+                <canvas id="overviewDonutChart"></canvas>
+                <div class="donut-center">
+                  <b id="donutTotalLabel">—</b>
+                  <small>Total Tracked</small>
+                </div>
+              </div>
+              <div class="legend-list" id="vehicleLegendList">
+                <div class="legend-row">
+                  <span class="legend-swatch" style="background: var(--electric-blue);"></span>
+                  <div class="legend-info"><b>Awaiting analysis</b><small>Load or upload road video</small></div>
+                  <span class="legend-pct">—</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Traffic Activity Overview</h3>
+                <p id="overviewActivitySubtitle">Live pipeline telemetry &amp; timeline</p>
+              </div>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" class="btn btn-secondary btn-sm active-toggle" id="activityModeTimeline">YOLO Timeline</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="activityModeSpeed">Speed History</button>
+              </div>
+            </div>
+
+            <div class="pipeline-strip">
+              <div class="pipeline-step">
+                <small>1. Location</small>
+                <b id="pipeStepLoc">None</b>
+                <span class="step-badge" id="pipeBadgeLoc">AP Bounds</span>
+              </div>
+              <div class="pipeline-step">
+                <small>2. Live Flow</small>
+                <b id="pipeStepSpeed">—</b>
+                <span class="step-badge" id="pipeBadgeSpeed">TomTom</span>
+              </div>
+              <div class="pipeline-step">
+                <small>3. YOLO Frames</small>
+                <b id="pipeStepFrames">—</b>
+                <span class="step-badge" id="pipeBadgeFrames">Model Ready</span>
+              </div>
+              <div class="pipeline-step">
+                <small>4. Readings</small>
+                <b id="pipeStepHistory">0</b>
+                <span class="step-badge" id="pipeBadgeHistory">SQLite DB</span>
+              </div>
+            </div>
+
+            <div class="chart-wrap">
+              <canvas id="overviewActivityChart"></canvas>
+              <div class="chart-empty" id="overviewActivityEmpty">
+                Select a location or load YOLO video analysis to render activity trends.
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Bottom Bento Row: Road Insights + Speed Efficiency + Recent Activity -->
+        <div class="bento-bottom-grid">
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Road Traffic Conditions</h3>
+                <p>Live TomTom speed ratios &amp; video vehicle density</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-goto-view="road-insights">Details</button>
+            </div>
+            <div class="bar-list" id="overviewRoadBars">
+              <div class="banner">Run or load a YOLO analysis or check TomTom traffic to populate road bars.</div>
+            </div>
+          </article>
+
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Flow Efficiency</h3>
+                <p>Current vs. free-flow ratio</p>
+              </div>
+              <span class="pill-tag" id="efficiencyTag">—</span>
+            </div>
+            <div class="gauge-box">
+              <canvas id="overviewEfficiencyChart"></canvas>
+              <div class="gauge-center">
+                <b id="efficiencyValue">—</b>
+                <small>Flow Ratio</small>
+              </div>
+            </div>
+            <p id="efficiencyCaption" style="margin: 8px 0 0; text-align: center; font-size: 12px; color: var(--text-secondary);">
+              Select a location to measure live speed efficiency.
+            </p>
+          </article>
+
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Recent Activity &amp; Alerts</h3>
+                <p>Latest backend readings &amp; YOLO events</p>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-goto-view="traffic-alerts">All Alerts</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Event</th>
+                    <th>Metric</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="overviewActivityTable">
+                  <tr>
+                    <td colspan="3" style="color: var(--text-secondary);">No backend events recorded in this session yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <!-- Overview Live Traffic Map Snapshot -->
+        <article class="glass-card">
+          <div class="card-head">
+            <div>
+              <h3>Live Traffic Map (Andhra Pradesh Corridor)</h3>
+              <p id="overviewMapCaption">Dark-mode Leaflet monitor synchronized with your active corridor.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Open Full Map →</button>
+          </div>
+          <div id="overviewMap" style="min-height: 260px; height: 260px; border-radius: 14px; border: 1px solid var(--border-color);"></div>
+        </article>
+      </section>
+
+      <!-- VIEW 2: LIVE TRAFFIC MAP -->
+      <section class="view-page" id="view-live-traffic">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">GEOSPATIAL MONITORING</div>
+            <h2>Live Traffic Map</h2>
+            <p>Dark-mode Andhra Pradesh corridor map with TomTom speed flow and nearby Overpass webcams.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-secondary" id="currentLocationButton">⌖ Use Current Location</button>
+            <button type="button" class="btn btn-primary" id="refreshTrafficBtn">↻ Query TomTom Flow</button>
+          </div>
+        </div>
+
+        <div id="locationMessage" class="banner hidden"></div>
+
+        <div class="map-shell">
+          <article class="glass-card map-card">
+            <div class="map-stage">
+              <div class="map-floating-top">
+                <div class="map-search-bar">
+                  <input id="placeSearch" type="search" placeholder="Search Vijayawada, NH16, Tirupati, Vizag..." autocomplete="off" />
+                  <button type="button" id="searchButton" class="btn btn-primary btn-sm">Search</button>
+                </div>
+                <div class="map-tile-toggle" role="group" aria-label="Map tile style">
+                  <button type="button" class="tile-opt active" data-tile="dark">Dark Tiles</button>
+                  <button type="button" class="tile-opt" data-tile="osm">OpenStreetMap</button>
+                </div>
+              </div>
+
+              <div id="map"></div>
+
+              <div class="map-floating-bottom">
+                <div class="map-info-pill">
+                  <span class="live-dot" style="background: var(--cyan);"></span>
+                  <strong id="selectedPlace">No location selected</strong>
+                  <span id="selectedCoordinates" style="color: var(--text-secondary);">Click map inside Andhra Pradesh</span>
+                </div>
+                <button type="button" id="findNearbyCamerasBtn" class="btn btn-secondary btn-sm">Find Nearby Cameras</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="glass-card" style="display: flex; flex-direction: column; gap: 14px;">
+            <div class="card-head" style="margin-bottom: 0;">
+              <div>
+                <h3>Corridor Telemetry</h3>
+                <p>Live TomTom data &amp; search matches</p>
+              </div>
+              <span class="pill-tag" id="mapCongestionBadge">—</span>
+            </div>
+
+            <div class="preset-chips" id="apPresetChips">
+              <button type="button" class="preset-chip" data-preset-query="Madhura Nagar, Vijayawada">Madhuranagar (Vijayawada)</button>
+              <button type="button" class="preset-chip" data-preset-query="Benz Circle, Vijayawada">Benz Circle</button>
+              <button type="button" class="preset-chip" data-preset-query="Visakhapatnam">Visakhapatnam</button>
+              <button type="button" class="preset-chip" data-preset-query="Tirupati">Tirupati</button>
+              <button type="button" class="preset-chip" data-preset-query="Guntur">Guntur</button>
+            </div>
+
+            <div id="searchResults" class="search-results"></div>
+
+            <div class="road-list">
+              <div class="road-item"><span>Current Speed</span><strong id="mapCurrentSpeed">— km/h</strong></div>
+              <div class="road-item"><span>Free-Flow Speed</span><strong id="mapFreeFlowSpeed">— km/h</strong></div>
+              <div class="road-item"><span>Speed Ratio</span><strong id="mapSpeedRatio">—</strong></div>
+              <div class="road-item"><span>Data Source</span><strong id="mapSourceLabel">TomTom Flow</strong></div>
+            </div>
+
+            <div id="mapTrafficInsight" class="banner">Select a road on the map to fetch live TomTom traffic flow.</div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: auto;">
+              <button type="button" class="btn btn-secondary" data-goto-view="traffic-analytics">Analytics →</button>
+              <button type="button" class="btn btn-primary" data-goto-view="traffic-forecast">Forecast →</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 3: TRAFFIC ANALYTICS -->
+      <section class="view-page" id="view-traffic-analytics">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">HISTORICAL TELEMETRY</div>
+            <h2>Traffic Analytics</h2>
+            <p>Live speed comparisons and saved SQLite speed history for your selected corridor.</p>
+          </div>
+          <button type="button" class="btn btn-primary" id="analyticsRefreshBtn">↻ Refresh Analytics</button>
+        </div>
+
+        <div id="trafficStatusBanner" class="banner hidden"></div>
+
+        <div class="two-col-grid">
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Speed Comparison</h3>
+                <p>Current speed vs. expected free-flow</p>
+              </div>
+              <span class="pill-tag">km/h</span>
+            </div>
+            <div class="chart-wrap tall">
+              <canvas id="speedChart"></canvas>
+              <div class="chart-empty" id="speedChartEmpty">Select a location on Live Traffic to view speed comparison.</div>
+            </div>
+          </article>
+
+          <article class="glass-card">
+            <div class="card-head">
+              <div>
+                <h3>Historical Speed Trend</h3>
+                <p>SQLite readings for selected coordinates</p>
+              </div>
+              <span class="pill-tag" id="historyCountTag">0 readings</span>
+            </div>
+            <div class="chart-wrap tall">
+              <canvas id="historyChart"></canvas>
+              <div class="chart-empty" id="historyChartEmpty">No saved readings for this coordinate yet.</div>
+            </div>
+          </article>
+        </div>
+
+        <article class="glass-card">
+          <div class="card-head">
+            <div>
+              <h3>Saved Speed Readings Log</h3>
+              <p>Timestamps and speeds persisted in SQLite for the active coordinate</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Recorded At</th>
+                  <th>Current Speed</th>
+                  <th>Free-Flow Speed</th>
+                  <th>Congestion</th>
+                </tr>
+              </thead>
+              <tbody id="analyticsHistoryTable">
+                <tr>
+                  <td colspan="4" style="color: var(--text-secondary);">Query a road on Live Traffic to load historical readings.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 4: TRAFFIC FORECAST -->
+      <section class="view-page" id="view-traffic-forecast">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">SHORT-TERM PREDICTION</div>
+            <h2>Traffic Forecast</h2>
+            <p>5-minute and 10-minute linear speed trend projections from saved SQLite readings.</p>
+          </div>
+          <span class="pill-tag" id="forecastStatusTag">Waiting</span>
+        </div>
+
+        <article class="glass-card">
+          <div id="forecastBody" class="two-col-grid">
+            <div class="banner">Select a location and collect at least 3 readings to generate 5m &amp; 10m forecasts.</div>
+          </div>
+          <div class="chart-wrap tall" style="margin-top: 16px;">
+            <canvas id="forecastChart"></canvas>
+            <div class="chart-empty" id="forecastChartEmpty">Forecast curve appears once 3+ readings are available.</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 5: VEHICLE DETECTION (YOLO) -->
+      <section class="view-page" id="view-vehicle-detection">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">COMPUTER VISION • YOLOV8 + IOU TRACKING</div>
+            <h2>Vehicle Detection</h2>
+            <p>Upload a road video clip or load the latest saved YOLO + tracking analysis.</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="refreshVideoBtn">↻ Load Latest Saved</button>
+        </div>
+
+        <div id="videoIntegrationNotice" class="banner">Checking backend YOLO upload endpoint…</div>
+
+        <div class="two-col-grid">
+          <article class="glass-card" style="display: flex; flex-direction: column; gap: 14px;">
+            <label class="dropzone" id="dropzone" for="videoFile">
+              <strong style="font-size: 15px;">Drop road video or click to browse</strong>
+              <span style="font-size: 12px; color: var(--text-secondary);">MP4, AVI, MOV, MKV, or WEBM</span>
+              <input id="videoFile" type="file" accept="video/mp4,video/avi,video/x-msvideo,video/quicktime,video/webm,.mp4,.avi,.mov,.mkv,.webm" />
+            </label>
+
+            <div id="videoSelected" class="road-item hidden">
+              <div><b id="videoFilename">video.mp4</b> <small id="videoFilesize" style="color: var(--text-secondary);">—</small></div>
+              <button type="button" id="removeVideoBtn" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
+
+            <video id="videoPreview" class="video-player hidden" controls></video>
+
+            <div id="annotatedPlayerWrap" class="hidden" style="display: flex; flex-direction: column; gap: 10px;">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span class="pill-tag live">YOLO Annotated Feed</span>
+                <button type="button" id="toggleSourceVideoBtn" class="btn btn-secondary btn-sm">View Original</button>
+              </div>
+              <video id="annotatedVideo" class="video-player" controls playsinline></video>
+              <div class="step-bar-controls">
+                <button type="button" id="stepBackVideoBtn" class="btn btn-secondary btn-sm">← -0.5s</button>
+                <button type="button" id="playPauseVideoBtn" class="btn btn-secondary btn-sm">Play / Pause</button>
+                <button type="button" id="stepForwardVideoBtn" class="btn btn-secondary btn-sm">+0.5s →</button>
+              </div>
+            </div>
+
+            <div id="uploadProgress" class="hidden">
+              <div style="display: flex; justify-content: space-between; font-size: 12px;">
+                <span id="progressText">Preparing…</span>
+                <b id="progressPercent">0%</b>
+              </div>
+              <div class="progress-track"><span class="progress-bar" id="progressBar"></span></div>
+            </div>
+
+            <button type="button" id="analyzeVideoButton" class="btn btn-primary btn-wide" disabled>Upload &amp; Analyze Video</button>
+            <div id="videoMessage" class="banner">No video selected.</div>
+          </article>
+
+          <article class="glass-card" style="display: flex; flex-direction: column; gap: 14px;">
+            <div class="card-head" style="margin-bottom: 0; gap: 8px; flex-wrap: wrap;">
+              <div>
+                <h3>Detection Telemetry</h3>
+                <p id="videoMeta">Upload a video or load latest saved analysis</p>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span class="pill-tag" id="modelVersionBadge">Model: —</span>
+                <span class="pill-tag live" id="uniqueCountBadge">Passed: —</span>
+              </div>
+            </div>
+
+            <div class="pipeline-strip" style="grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); margin-bottom: 0;">
+              <div class="pipeline-step"><small>Current Visible</small><b id="currentVisibleCount">—</b><span class="step-badge" id="peakVisibleBadge">Peak: —</span></div>
+              <div class="pipeline-step"><small>Confirmed Active Tracks</small><b id="confirmedActiveTracks">—</b><span class="step-badge">ByteTrack</span></div>
+              <div class="pipeline-step"><small>Unique Vehicles Counted</small><b id="passedVehiclesCount">—</b><span class="step-badge" id="directionSummaryBadge">In: — • Out: —</span></div>
+              <div class="pipeline-step"><small>Unique Confirmed IDs</small><b id="totalDetections">—</b><span class="step-badge">Min hits ≥ 2</span></div>
+              <div class="pipeline-step"><small>Incoming Count</small><b id="incomingCount">—</b><span class="step-badge">Inbound ↓</span></div>
+              <div class="pipeline-step"><small>Outgoing Count</small><b id="outgoingCount">—</b><span class="step-badge">Outbound ↑</span></div>
+              <div class="pipeline-step"><small>Total Detections</small><b id="rawDetectionsCount">—</b><span class="step-badge" id="duplicatesFilteredCount">Dup suppressed: —</span></div>
+              <div class="pipeline-step"><small>Frames Processed</small><b id="framesProcessed">—</b><span class="step-badge" id="trackingFilterBadge">Noise filtered: —</span></div>
+            </div>
+
+            <div class="chart-wrap">
+              <canvas id="vehicleTimelineChart"></canvas>
+              <div class="chart-empty" id="vehicleTimelineEmpty">Frame-by-frame vehicle count timeline appears after YOLO analysis.</div>
+            </div>
+
+            <div class="chart-wrap">
+              <canvas id="vehicleChart"></canvas>
+              <div class="chart-empty" id="vehicleChartEmpty">Vehicle class distribution appears after YOLO analysis.</div>
+            </div>
+
+            <div class="road-list" id="vehicleClassBreakdownList"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 6: ROAD TRAFFIC CONDITIONS -->
+      <section class="view-page" id="view-road-insights">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">LIVE CORRIDOR &amp; VIDEO ESTIMATES</div>
+            <h2>Road Traffic Conditions</h2>
+            <p>Compare real-time TomTom road speed conditions separately from uploaded-video vehicle density estimates.</p>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" data-goto-view="live-traffic">Select Location on Map</button>
+            <button type="button" class="btn btn-primary btn-sm" data-goto-view="vehicle-detection">Analyze Road Video</button>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px;">
+          <article class="glass-card" style="display: flex; flex-direction: column; gap: 14px;">
+            <div class="card-head" style="margin-bottom: 0; gap: 8px; flex-wrap: wrap;">
+              <div>
+                <h3>Live TomTom Road Data</h3>
+                <p>Measured directly from TomTom Traffic Flow API</p>
+              </div>
+              <span class="pill-tag live" id="roadTomTomBadge">Real-Time Data</span>
+            </div>
+
+            <div class="pipeline-strip" style="grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); margin-bottom: 0;">
+              <div class="pipeline-step"><small>Current Speed</small><b id="roadCurrentSpeed">—</b><span class="step-badge">Live Velocity</span></div>
+              <div class="pipeline-step"><small>Reference Speed</small><b id="roadFreeFlowSpeed">—</b><span class="step-badge">Normal Free-Flow</span></div>
+              <div class="pipeline-step"><small>Speed Ratio</small><b id="roadSpeedRatio">—</b><span class="step-badge">Current / Reference</span></div>
+              <div class="pipeline-step"><small>Congestion Level</small><b id="roadCongestionVal">—</b><span class="step-badge" id="roadCongestionSource">TomTom</span></div>
+            </div>
+
+            <div id="roadTomTomContainer" class="road-list">
+              <div class="banner">Select a road or city on <b>Live Traffic</b> to view live TomTom road name, speed, and congestion level.</div>
+            </div>
+          </article>
+
+          <article class="glass-card" style="display: flex; flex-direction: column; gap: 14px;">
+            <div class="card-head" style="margin-bottom: 0; gap: 8px; flex-wrap: wrap;">
+              <div>
+                <h3>Uploaded Video Density Estimate</h3>
+                <p>Offline computer-vision estimate from YOLO clips (not live TomTom telemetry)</p>
+              </div>
+              <span class="pill-tag warn" id="roadVideoBadge">Video Estimate</span>
+            </div>
+
+            <div id="roadInsightsList" class="road-list">
+              <div class="banner">Upload or load a video in <b>Vehicle Detection</b> to view road-density estimates separately from live TomTom data.</div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 7: SMART SIGNAL TIMING -->
+      <section class="view-page" id="view-signal-optimizer">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">SIMULATED TRAFFIC CONTROL MODEL</div>
+            <h2>Smart Signal Timing</h2>
+            <p>AI-estimated green-light duration, signal cycle, and clearance buffer computed from YOLO vehicle density.</p>
+          </div>
+          <span class="pill-tag warn">Simulation Only — No Hardware Control</span>
+        </div>
+
+        <article class="glass-card" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="banner warn" style="margin: 0;">
+            <strong>Simulation Notice:</strong> These signal timings are software estimates calculated from uploaded road video vehicle density. This platform does <b>not</b> connect to or control physical traffic lights.
+          </div>
+
+          <div class="pipeline-strip" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 0;">
+            <div class="pipeline-step"><small>Recommended Green Light</small><b id="signalGreenVal">—</b><span class="step-badge" id="signalGreenNote">Estimated green phase</span></div>
+            <div class="pipeline-step"><small>Total Signal Cycle</small><b id="signalCycleVal">—</b><span class="step-badge">Full phase cycle</span></div>
+            <div class="pipeline-step"><small>Clearance Time</small><b id="signalClearanceVal">—</b><span class="step-badge">Yellow + all-red buffer</span></div>
+            <div class="pipeline-step"><small>Traffic Density</small><b id="signalDensityVal">—</b><span class="step-badge" id="signalDensityNote">From YOLO count</span></div>
+          </div>
+
+          <div id="signalOptimizerBody" class="road-list">
+            <div class="banner">Run or load a YOLO video analysis in <b>Vehicle Detection</b> to generate a simulated green-light timing schedule.</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 8: TRAFFIC DENSITY ALERTS -->
+      <section class="view-page" id="view-traffic-alerts">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">CONGESTION &amp; DENSITY MONITORING</div>
+            <h2>Traffic Density Alerts</h2>
+            <p>Clear overview of measured vehicle density, average and peak counts, and active congestion alerts.</p>
+          </div>
+          <span class="pill-tag" id="alertHeaderBadge">Awaiting Data</span>
+        </div>
+
+        <article class="glass-card" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="pipeline-strip" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 0;">
+            <div class="pipeline-step"><small>Traffic Density</small><b id="alertSummaryDensity">—</b><span class="step-badge" id="alertDensitySource">YOLO video density</span></div>
+            <div class="pipeline-step"><small>Average Vehicles</small><b id="alertSummaryAvgVehicles">—</b><span class="step-badge">Mean per frame</span></div>
+            <div class="pipeline-step"><small>Peak Vehicles</small><b id="alertSummaryPeakVehicles">—</b><span class="step-badge">Max in single frame</span></div>
+            <div class="pipeline-step"><small>Congestion Alert Level</small><b id="alertSummaryLevel">—</b><span class="step-badge" id="alertSummaryStatus">Live + Video</span></div>
+          </div>
+
+          <div id="alertsListContainer" class="road-list">
+            <div class="banner">Select a location on Live Traffic or analyze a road video to monitor density and congestion alerts.</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 9: NEARBY TRAFFIC CAMERAS -->
+      <section class="view-page" id="view-monitoring-locations">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">PUBLIC OPENSTREETMAP WEBCAMS</div>
+            <h2>Nearby Traffic Cameras</h2>
+            <p>Find publicly listed street and traffic webcams within 5 km of your selected Andhra Pradesh location.</p>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" data-goto-view="live-traffic">Select Location on Map</button>
+            <button type="button" class="btn btn-primary" id="scanCamerasBtn">↻ Search Nearby Cameras</button>
+          </div>
+        </div>
+
+        <article class="glass-card" style="display: flex; flex-direction: column; gap: 16px;">
+          <div class="road-item" style="flex-wrap: wrap; gap: 10px;">
+            <div>
+              <small style="color: var(--text-secondary); display: block;">Currently Selected Location</small>
+              <strong id="camerasSelectedLocation">None selected yet</strong>
+            </div>
+            <span class="pill-tag" id="camerasCountBadge">0 cameras</span>
+          </div>
+
+          <div class="pipeline-strip" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 0;">
+            <div class="pipeline-step"><small>Step 1</small><b style="font-size: 14px;">Choose Location</b><span class="step-badge">Search or click Live Traffic map</span></div>
+            <div class="pipeline-step"><small>Step 2</small><b style="font-size: 14px;">Search 5 km Radius</b><span class="step-badge">Click Search Nearby Cameras</span></div>
+            <div class="pipeline-step"><small>Step 3</small><b style="font-size: 14px;">Open Webcam Feed</b><span class="step-badge">Launch public OpenStreetMap URL</span></div>
+          </div>
+
+          <div id="camerasListContainer" class="road-list">
+            <div class="banner">Choose a city or road on <b>Live Traffic</b>, then click <b>Search Nearby Cameras</b> to discover public OpenStreetMap webcams.</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- VIEW 10: SETTINGS -->
+      <section class="view-page" id="view-settings">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">WORKSPACE CONFIGURATION</div>
+            <h2>Settings</h2>
+            <p>Configure backend endpoint override, default map tiles, and local cached state.</p>
+          </div>
+        </div>
+        <article class="glass-card" style="max-width: 640px;">
+          <div class="field-group">
+            <label for="settingsApiUrl">Backend API Base URL</label>
+            <div class="input-wrap">
+              <input id="settingsApiUrl" type="url" placeholder="https://nexus-ai-traffic-intelligence.onrender.com" />
+            </div>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <button type="button" id="saveSettingsBtn" class="btn btn-primary">Save &amp; Reconnect</button>
+            <button type="button" id="resetSettingsBtn" class="btn btn-secondary">Reset to Default</button>
+            <button type="button" id="clearSessionDataBtn" class="btn btn-secondary">Clear Cached Session</button>
+          </div>
+          <div id="settingsStatusBanner" class="banner hidden" style="margin-top: 14px;"></div>
+        </article>
+      </section>
+
+      <!-- VIEW 11: PROFILE -->
+      <section class="view-page" id="view-profile">
+        <div class="page-header">
+          <div>
+            <div class="page-eyebrow">OPERATOR ACCOUNT</div>
+            <h2>Profile</h2>
+            <p>Active operator session details for this TRAFFIQ-AI workspace.</p>
+          </div>
+        </div>
+        <article class="glass-card" style="max-width: 560px;">
+          <div class="road-list">
+            <div class="road-item"><span>Operator Name</span><strong id="profileNameVal">Operator</strong></div>
+            <div class="road-item"><span>Workspace Email</span><strong id="profileEmailVal">operator@traffiq-ai.local</strong></div>
+            <div class="road-item"><span>Role</span><strong>Traffic AI Analyst</strong></div>
+          </div>
+          <div style="margin-top: 14px; display: flex; gap: 10px;">
+            <button type="button" class="btn btn-primary" id="openAuthFromProfileBtn">Switch Account / Sign In</button>
+          </div>
+        </article>
+      </section>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>
