@@ -1,32 +1,106 @@
-# TRAFFIQ-AI (NEXUS AI) – Traffic Intelligence Platform
+NEXUS AI | Traffic Intelligence Platform
+An AI-powered platform for vehicle detection, road-speed monitoring, and traffic analytics.
 
-AI-powered traffic monitoring, live Andhra Pradesh road conditions, YOLOv8 vehicle detection & ByteTrack counting, traffic density alerts, simulated signal timing, and public webcam discovery.
+Launch Live Application  ·  API Documentation  ·  GitHub Repository
 
-## Key Capabilities
+Project Overview
+NEXUS AI brings traffic data and AI-based vehicle analysis together in one web dashboard. It analyzes uploaded road videos, retrieves road-speed information, identifies congestion levels, and presents insights through interactive maps and charts.
 
-- **Enterprise Dashboard (`frontend/`):** Midnight Blue + Electric Cyan + White responsive UI with KPI cards, interactive Chart.js analytics, dark/OSM Leaflet traffic map, and guided telemetry states.
-- **Road Traffic Conditions (`/api/traffic`, `/api/traffic/history`):** Real-time TomTom speed, free-flow reference speed, speed ratio, congestion level, and SQLite history persistence separated clearly from offline video estimates.
-- **Traffic Forecasting (`/api/traffic/forecast`):** Time-series short-horizon projections (+5 min, +10 min) computed from collected historical readings.
-- **Vehicle Detection & ByteTrack Counting (`/api/vehicle-analysis/upload`):** YOLOv8 detection with class-agnostic NMS, cross-class overlap deduplication, two-stage motion-predicted ByteTrack tracking (`min_hits >= 2`), virtual counting line (`inbound` / `outbound`), and separate visible, active-track, confirmed-ID, and passed counts.
-- **Traffic Density Alerts & Smart Signal Timing:** Threshold-driven congestion/density alerts and simulated green-light cycle calculations (simulation only — does not control physical traffic lights).
-- **Nearby Traffic Cameras (`/api/cameras/nearby`):** Multi-mirror public OpenStreetMap Overpass lookup with exponential-backoff cooldowns, URL validation, and cached last-search attribution.
-- **Training Pipeline (`training/`):** Roboflow `Vehicles-1` inspection, deduplication/leakage-prevention, class-balancing script (`prepare_roboflow_dataset.py`), model evaluation script (`evaluate_models.py`), and Google Colab GPU training notebook (`TRAFFIQ_AI_YOLOv8s_Colab_Training.ipynb`).
+Core Capabilities
+Feature	Description
+Vehicle Detection	Detects and classifies vehicles in uploaded videos using YOLO.
+Vehicle Tracking	Tracks detected vehicles and estimates unique vehicle counts.
+Live Traffic Monitoring	Retrieves road speed and free-flow speed through the TomTom Traffic Flow API.
+Congestion Analysis	Classifies traffic conditions using speed ratios.
+Traffic Forecasting	Generates short-term speed projections from stored readings.
+Interactive Dashboard	Presents maps, charts, traffic history, and density alerts.
+Signal Timing Simulation	Demonstrates traffic-signal timing recommendations.
+Nearby Camera Search	Looks up publicly listed webcam links using OpenStreetMap data.
+Project scope: The current system analyzes uploaded videos. It does not process continuous live CCTV streams or control physical traffic signals.
 
-## Local Setup
+Technology Stack
+Area	Technologies
+Frontend	HTML, CSS, JavaScript, Leaflet, Chart.js
+Backend	Python, FastAPI, Uvicorn
+Computer Vision	Ultralytics YOLO, PyTorch, OpenCV
+Vehicle Tracking	ByteTrack-style tracking
+Database	SQLite
+External Data	TomTom Traffic Flow API, OpenStreetMap
+Deployment	Render, GitHub, Git LFS
+How It Works
 
-### 1. Backend (`backend/`)
+Repository Structure
+NEXUS-AI-Traffic-Intelligence/
+├── backend/                 # FastAPI backend and analysis pipeline
+├── frontend/                # Web dashboard
+├── models/                  # Machine-learning model files (Git LFS)
+├── training/                # Training and evaluation resources
+├── results/                 # Analysis outputs
+├── NEXUS_AI/                # Original application
+├── TRAFFIQ-AI-REDESIGN/     # Redesigned application
+├── render.yaml              # Render deployment configuration
+└── .gitattributes           # Git LFS configuration
+Run the Project Locally
+Prerequisites
+Python 3.12
+Git and Git LFS
+TomTom API key
+1. Clone the repository
+git lfs install
+git clone https://github.com/srinivasesarla87/NEXUS-AI-Traffic-Intelligence.git
+cd NEXUS-AI-Traffic-Intelligence
+git lfs pull
+2. Install dependencies
+python -m venv .venv
+Windows
 
-```bash
+.venv\Scripts\Activate.ps1
+macOS / Linux
+
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+3. Configure the API key
+Create backend/.env using backend/.env.example as a reference and add:
+
+TOMTOM_API_KEY=your_tomtom_api_key
+Keep API keys private. Do not commit .env files.
+
+4. Start the backend
 cd backend
-cp .env.example .env   # Add your TOMTOM_API_KEY locally (never commit .env)
-pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000
-```
+5. Start the frontend
+Open a second terminal from the repository root:
 
-### 2. Frontend (`frontend/`)
-
-```bash
 python -m http.server 5505 --bind 127.0.0.1 --directory frontend
-```
+Open http://127.0.0.1:5505 in your browser.
 
-Open `http://127.0.0.1:5505` in your browser.
+Live Deployment
+Service	URL
+Live Application	https://nexus-ai-frontend-enik.onrender.com
+Backend	https://nexus-ai-traffic-intelligence.onrender.com
+API Documentation	https://nexus-ai-traffic-intelligence.onrender.com/docs
+Health Check	https://nexus-ai-traffic-intelligence.onrender.com/health
+The application is hosted on Render. Configure TOMTOM_API_KEY in the backend service's environment settings. Free-tier services may take a short time to wake after inactivity.
+
+Models and Data
+YOLO model: Used for vehicle detection. Model files are stored with Git LFS.
+METR-LA dataset and LSTM artifact: Retained project resources; the LSTM model is not currently connected to live forecasting.
+Run git lfs pull after cloning to retrieve the large model and dataset files.
+Current Limitations
+Video analysis works on uploaded clips, not continuous live-camera streams.
+Short-term forecasting currently uses a linear trend from stored readings; LSTM inference is not connected.
+Vehicle counts are estimates and have not been validated against ground-truth traffic counts.
+Signal timing is a simulation only.
+Nearby camera results depend on publicly available OpenStreetMap/Overpass data.
+Authentication and automated test coverage are not currently implemented.
+Future Enhancements
+Live traffic-camera stream processing
+Integration of the LSTM forecasting model
+Improved vehicle-count validation
+Secure authentication and API protection
+Persistent production database
+Automated testing and continuous integration
+Credits
+Built using FastAPI, Ultralytics, OpenCV, Leaflet, Chart.js, TomTom, and OpenStreetMap.
+
+NEXUS AI — Turning traffic data into actionable insights.*
